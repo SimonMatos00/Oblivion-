@@ -1,0 +1,442 @@
+import Geral from './Geral'
+import { sendReminder, duration } from './reminders'
+import Configuracoes from './Configuracoes'
+import { previous, remember } from './navigation'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+
+
+const tabs = ['Configurações', 'Geral', 'Notas', 'Lembretes']
+const intervals = [5, 10, 15, 30, 60, 120, 1440]
+const blank = { title: '', body: '', due: '' }
+
+// Registros antigos podiam ter dois campos de texto.
+function content(item) {
+  return [item.body, item.notes].filter(Boolean).join('\n\n')
+}
+const permission = () => window.Notification?.permission ?? 'indisponível'
+
+export default function App({user, persist, logout, busy, error, configure, clearError}) {
+  const items = user.notas
+  const [view] = useState(() => previous?.id === user.id ? previous : {})
+  const [hash, setHash] = useState(location.hash)
+  const library = hash === '#anotacoes'
+  const note = items.find(item => !item.due && hash === '#nota/' + encodeURIComponent(item.id))
+  const [filter, select] = useState(note || library ? 'Notas' : tabs.includes(view.filter) ? view.filter : view.draft?.due ? 'Lembretes' : 'Notas')
+  function openLibrary(withSearch = false, replace = false) {
+    if (replace) history.replaceState(null, '', '#anotacoes')
+    else {
+      history.replaceState({listY:window.scrollY}, '')
+      history.pushState({fromEditor:true}, '', '#anotacoes')
+    }
+    setHash('#anotacoes')
+    search('')
+    setSearchOpen(withSearch)
+    window.scrollTo(0,0)
+  }
+  function backToLibrary() {
+    if (history.state?.notePage) history.back()
+    else openLibrary(false, true)
+  }
+  function closeNote() {
+    history.replaceState(null, '', location.pathname + location.search)
+    setHash('')
+  }
+  useEffect(() => {
+    function navigate() {
+      setHash(location.hash)
+      if (location.hash === '#anotacoes') {
+        select('Notas')
+        requestAnimationFrame(() => window.scrollTo(0, history.state?.listY ?? 0))
+      } else if (location.hash.startsWith('#nota/')) {
+        select('Notas')
+        window.scrollTo(0,0)
+      } else {
+        requestAnimationFrame(() => window.scrollTo(0, history.state?.listY ?? 0))
+      }
+    }
+    window.addEventListener('hashchange', navigate)
+    return () => window.removeEventListener('hashchange', navigate)
+  }, [])
+
+
+  const category = useRef(null)
+  const direction = useRef(0)
+
+  useLayoutEffect(() => {
+    const offset = direction.current * 28
+    direction.current = 0
+    if (!offset || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const motion = category.current.animate([
+      { opacity: 0, transform: 'translateX(' + offset + 'px)' },
+      { opacity: 1, transform: 'translateX(0)' }
+    ], { duration: 280, easing: 'cubic-bezier(.22,.72,.25,1)' })
+    return () => motion.cancel()
+  }, [filter])
+
+  function switchCategory(next) {
+    if (next === filter && !note && !library) return
+    direction.current = Math.sign(tabs.indexOf(next) - tabs.indexOf(filter))
+    if (note || library) closeNote()
+    select(next)
+    hideSearch()
+    clearError()
+    window.scrollTo(0,0)
+  }
+
+  const [drafts, setDrafts] = useState(() => view.drafts ?? {[view.draft?.due ? 'Lembretes' : 'Notas']:view.draft})
+  const [day, choose] = useState(view.day ?? null)
+  const [query, search] = useState(view.query ?? '')
+  const [searchOpen, setSearchOpen] = useState(view.searchOpen ?? Boolean(view.query))
+  const canSearch = !note && ['Notas','Lembretes'].includes(filter)
+  useLayoutEffect(() => {
+    if (!canSearch || (filter === 'Notas' && !library)) return
+    const button = document.querySelector('.search-toggle')
+    const panel = document.getElementById('search-panel')
+    function align() {
+      const icon = button.getBoundingClientRect()
+      const box = panel.getBoundingClientRect()
+      panel.style.setProperty('--origin-x', (icon.left + icon.width / 2 - box.left) + 'px')
+      panel.style.setProperty('--origin-y', (icon.top + icon.height / 2 - box.top) + 'px')
+    }
+    align()
+    const observer = new ResizeObserver(align)
+    observer.observe(button.closest('header'))
+    if (searchOpen) panel.querySelector('input').focus({preventScroll:true})
+    return () => observer.disconnect()
+  }, [canSearch, searchOpen, filter, library])
+
+  function hideSearch() {
+    search('')
+    setSearchOpen(false)
+  }
+  const reminders = filter === 'Lembretes'
+  const original = drafts[filter] ?? blank
+  const draft = original.notes ? {...original, body:content(original), notes:''} : original
+  const customLead = draft.customLead || (draft.lead > 0 && !intervals.includes(draft.lead))
+  function setDraft(value) {
+    setDrafts(old => ({...old, [filter]:value}))
+  }
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    const meta = document.querySelector('meta[name="theme-color"]')
+    root.dataset.tema = user.tema
+    meta.content = user.tema === 'claro' ? '#ffffff' : '#000000'
+    return () => {
+      delete root.dataset.tema
+      meta.content = '#000000'
+    }
+  }, [user.tema])
+
+  const [status, update] = useState(permission)
+  const noticeKey = 'oblivion.notifications.' + user.id
+  const [enabled, setEnabled] = useState(() => localStorage.getItem(noticeKey) !== 'off')
+  const [panelOpen, setPanelOpen] = useState(false)
+  const [waiting, setWaiting] = useState(false)
+  const [noticeError, setNoticeError] = useState('')
+  const panel = useRef(null)
+  const active = enabled && status === 'granted'
+
+  useEffect(() => {
+    function sync(event) {
+      if (event.key === noticeKey) setEnabled(event.newValue !== 'off')
+    }
+    window.addEventListener('storage', sync)
+    return () => window.removeEventListener('storage', sync)
+  }, [noticeKey])
+
+  useEffect(() => {
+    if (!panelOpen) return
+    function outside(event) {
+      if (!panel.current?.contains(event.target)) setPanelOpen(false)
+    }
+    function escape(event) {
+      if (event.key === 'Escape') {
+        setPanelOpen(false)
+        panel.current?.querySelector('.bell').focus()
+      }
+    }
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('focusin', outside)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('focusin', outside)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [panelOpen])
+
+  async function changeNotices(on) {
+    setNoticeError('')
+    setWaiting(true)
+    try {
+      let current = permission()
+      if (on && current === 'default') current = await Notification.requestPermission()
+      update(current)
+      if (on && current !== 'granted') {
+        if (current === 'default') setNoticeError('Permissão não concedida. Os avisos continuam desligados.')
+        return
+      }
+      localStorage.setItem(noticeKey, on ? 'on' : 'off')
+      setEnabled(on)
+    } catch {
+      setNoticeError('Não foi possível alterar os avisos neste navegador.')
+    } finally {
+      setWaiting(false)
+    }
+  }
+  const [now, tick] = useState(Date.now)
+
+  useLayoutEffect(() => {
+    if (view.y == null) return
+    window.scrollTo(0, view.y)
+    const frame = requestAnimationFrame(() => window.scrollTo(0, view.y))
+    return () => cancelAnimationFrame(frame)
+  }, [view])
+
+  useLayoutEffect(() => {
+    function snapshot() {
+      const input = document.querySelector('textarea:focus, input:focus')
+      const focus = input ? {
+        index: Array.from(document.querySelectorAll('input, textarea')).indexOf(input),
+        start: input.selectionStart, end: input.selectionEnd, top: input.scrollTop
+      } : null
+      remember({ id: user.id, drafts, query, searchOpen, filter, day, y: window.scrollY, focus })
+    }
+    const timer = setTimeout(snapshot, 250)
+    window.addEventListener('pagehide', snapshot)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('pagehide', snapshot)
+    }
+  }, [drafts, query, searchOpen, filter, day, user.id])
+
+  useLayoutEffect(() => {
+    if (!view.focus || view.filter === 'Configurações') return
+    const { index, start, end, top } = view.focus
+    const input = document.querySelectorAll('input, textarea')[index]
+    if (!input) return
+    input.focus({preventScroll:true})
+    if (start != null) input.setSelectionRange(start, end)
+    input.scrollTop = top
+  }, [view])
+
+  async function save(next) {
+    if (await persist(next)) setDraft(blank)
+  }
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      tick(Date.now())
+      update(permission())
+    }, 5000)
+    return () => clearInterval(timer)
+  }, [])
+
+  useEffect(() => {
+    if (!active) return
+    let cancelled = false
+    for (const item of items) {
+      sendReminder(user, item, now, () => cancelled)
+        .catch(() => console.warn('Falha ao enviar aviso'))
+    }
+    return () => { cancelled = true }
+  }, [items, now, active, user])
+
+  async function toggleDone(item) {
+    const done = !item.done
+    if (!await persist(items.map(row => row.id === item.id ? {...row, done} : row))) return
+    if (draft.id === item.id) setDraft({...draft, done})
+    if (done) {
+      const reg = await navigator.serviceWorker?.getRegistration()
+      const notices = await reg?.getNotifications?.({tag:user.id + '-' + item.id})
+      notices?.forEach(notice => notice.close())
+    }
+  }
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!draft.title.trim()) return
+    const record = {...draft}
+    delete record.customLead
+    delete record.notes
+    await save([{ ...record, done: items.find(row => row.id === draft.id)?.done ?? false, id: draft.id || crypto.randomUUID() }, ...items.filter(i => i.id !== draft.id)])
+    search('')
+  }
+
+  function field(name) {
+    return { value: draft[name] ?? '', onChange: e => setDraft({...draft, [name]: e.target.value}) }
+  }
+
+  const results = !canSearch || (!library && !reminders) ? [] : items.filter(i =>
+    Boolean(i.due) === reminders &&
+    [i.title, i.body, i.notes].join(' ').toLowerCase().includes(query.toLowerCase()))
+
+  const name = user.nome?.trim() || 'usuário'
+  const noticeLabel = active ? 'Notificações ligadas' : 'Notificações desligadas'
+  const bell = <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M18 9a6 6 0 0 0-12 0c0 5-2.5 6-2.5 8h17C20.5 15 18 14 18 9ZM10 20a2.4 2.4 0 0 0 4 0"/>
+    {active ? <circle cx="19" cy="5" r="3.4" fill="currentColor" stroke="var(--bell-bg)"/>
+      : status === 'default' ? <path d="M19 2v6m-3-3h6"/> : <path d="M3 3l18 18"/>}
+  </svg>
+
+  return <main>
+    <header className="profile-bar">
+      <div className="profile-name">
+        <span className="avatar" aria-hidden="true">{user.foto ? <img src={user.foto} alt=""/> : Array.from(name)[0].toLocaleUpperCase('pt-BR')}</span>
+        <span>Olá, {name}</span>
+      </div>
+      <div className="profile-actions">
+        {canSearch && <button className="search-toggle" aria-label={(library || reminders) && searchOpen ? 'Fechar busca' : 'Buscar'}
+          aria-expanded={(library || reminders) && searchOpen} aria-controls={library || reminders ? "search-panel" : undefined}
+          onClick={() => !library && !reminders ? openLibrary(true) : searchOpen ? hideSearch() : setSearchOpen(true)}>
+          <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>
+          </svg>
+        </button>}
+        <div className="notice-control" ref={panel}>
+          <button className="bell" title={noticeLabel} aria-label={noticeLabel}
+            aria-expanded={panelOpen} aria-controls="notice-panel"
+            onClick={() => {update(permission()); setNoticeError(''); setPanelOpen(!panelOpen)}}>
+            {bell}
+          </button>
+          <div id="notice-panel" role="group" aria-label="Notificações" inert={!panelOpen} data-open={panelOpen}>
+            <b>Receber notificações?</b>
+            <div className="switch">
+              <button disabled={waiting} aria-pressed={active} onClick={() => changeNotices(true)}>Ligado</button>
+              <button disabled={waiting} aria-pressed={!active} onClick={() => changeNotices(false)}>Desligado</button>
+            </div>
+            <small role="status">{noticeError || (status === 'denied'
+              ? 'Para ligar, permita notificações nas configurações deste site no navegador.'
+              : status === 'indisponível' ? 'Este navegador não oferece notificações.' : '')}</small>
+          </div>
+        </div> 
+      </div>
+    </header>
+    {error && <p role="alert">{error}</p>}
+    <div className="category-content" ref={category}>
+    {note ? <section className="note-detail">
+      <button onClick={backToLibrary}>← Voltar às anotações</button>
+      <h1>{note.title}</h1>
+      {content(note) && <p>{content(note)}</p>}
+      <footer>
+        <button onClick={() => {
+          if ((draft.title || draft.body || draft.notes) && !confirm('Substituir o rascunho atual?')) return
+          setDraft(note)
+          closeNote()
+          window.scrollTo(0,0)
+        }}>Editar</button>
+        <button disabled={busy} onClick={async () => {
+          if (!confirm('Excluir “' + note.title + '”?')) return
+          if (await persist(items.filter(row => row.id !== note.id))) {
+            if (draft.id === note.id) setDraft(blank)
+            backToLibrary()
+          }
+        }}>Excluir</button>
+      </footer>
+    </section> : filter === 'Geral' ?
+      <Geral {...{items, now, day, choose, busy, toggleDone}}/> : filter === 'Configurações' ?
+      <Configuracoes {...{user, configure, busy, logout, clearError}}/> : <>
+    {library ? <div className="library-heading">
+      <button onClick={() => {
+        hideSearch()
+        if (history.state?.fromEditor) history.back()
+        else closeNote()
+      }}>← Voltar às notas</button>
+      <h1>Minhas anotações</h1>
+    </div> : <div className="agenda-hero notes-hero">
+      <picture>
+        <source media="(min-width: 1024px)" srcSet={reminders ? "/lembretes-panorama.webp" : "/notas-panorama.webp"}/>
+        <img src={reminders ? "/lembretes-estrada.jpg" : "/notas-costa.jpg"} alt="" decoding="async"/>
+      </picture>
+      <div className="agenda-heading"><h1>{filter}</h1></div>
+    </div>}
+    <div id="search-panel" data-open={searchOpen && (library || reminders)} inert={!searchOpen || (!library && !reminders)}>
+      <div className="search-motion"><input className="search" type="search" aria-label="Buscar" placeholder="Buscar…"
+        value={query} onChange={e => search(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            hideSearch()
+            document.querySelector('.search-toggle')?.focus()
+          }
+        }}/></div>
+    </div>
+    {!library && <section>
+      {reminders ? <h2>{draft.id ? 'Editar lembrete' : 'Novo lembrete'}</h2> :
+        <h2>{draft.id ? 'Editar nota' : 'Nova nota'}</h2>}
+      <form onSubmit={submit}>
+        <input placeholder="Título" aria-label="Título" required pattern=".*\S.*" {...field('title')}/>
+        <textarea rows={6} placeholder="Texto" aria-label="Texto" {...field('body')}/>
+        {reminders && <div className="schedule">
+          <label>Data e hora do evento
+            <input required type="datetime-local" {...field('due')}/>
+          </label>
+          <label>Avisar antes
+            <select value={customLead ? 'custom' : draft.lead || 0}
+              onChange={event => {
+                const custom = event.target.value === 'custom'
+                setDraft({...draft, customLead:custom, lead:custom ? '' : Number(event.target.value)})
+              }}>
+              <option value="0">Só no horário do evento</option>
+              {intervals.map(minutes => <option key={minutes} value={minutes}>{duration(minutes)} antes</option>)}
+              <option value="custom">Personalizar…</option>
+            </select>
+          </label>
+          {customLead && <label>Minutos antes
+            <input type="number" required min="1" max="525600" step="1" placeholder="Ex. 45"
+              value={draft.lead} onChange={e => setDraft({...draft, customLead:true,
+                lead:e.target.value === '' ? '' : Number(e.target.value)})}/>
+          </label>}
+          {draft.lead > 0 && draft.due && <small>
+            {Date.parse(draft.due) <= now ? 'O horário do evento já passou.' :
+              Date.parse(draft.due) - draft.lead * 60000 <= now ?
+                'O horário do aviso já passou. Se ainda não recebeu o aviso, ele será enviado ao salvar.' :
+                'Aviso em ' + new Date(Date.parse(draft.due) - draft.lead * 60000).toLocaleString('pt-BR',{dateStyle:'short', timeStyle:'short'}) + ' e no horário do evento.'}
+          </small>}
+        </div>}
+        {reminders && <label className="hourly">
+          <input type="checkbox" checked={!!draft.hourly}
+            onChange={event => setDraft({...draft, hourly:event.target.checked})}/>
+          Repetir a cada hora até eu concluir
+        </label>}
+        <footer>
+          {draft.id && <button type="button" onClick={() => setDraft(blank)}>Cancelar</button>}
+          <button disabled={busy} className="primary">Salvar</button></footer>
+      </form>
+
+    </section>}
+    {!library && !reminders ? <button className="open-library" onClick={() => openLibrary()}>
+      Minhas anotações <span aria-hidden="true">→</span>
+    </button> : <>
+    <div className="grid">{results.map(i => !i.due ?
+      <a className="note-title" key={i.id} href={'#nota/' + encodeURIComponent(i.id)}
+        onClick={event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          history.replaceState({...history.state, listY:window.scrollY}, '')
+          history.pushState({notePage:true}, '', event.currentTarget.href)
+          setHash(location.hash)
+          window.scrollTo(0,0)
+        }}>{i.title}</a> : <article key={i.id}>
+      <small>{i.due ? (i.done ? 'Concluído · ' : Date.parse(i.due) <= now ? 'Vencido · ' : '') + new Date(i.due).toLocaleString('pt-BR') : 'Nota'}</small>
+      {i.lead > 0 && !i.done && <small>Aviso {duration(i.lead)} antes</small>}
+      {i.due && i.hourly && !i.done && <small>A cada hora até concluir</small>}
+      <h2>{i.title}</h2>{content(i) && <p>{content(i)}</p>}
+      <footer>
+      {i.due && <button disabled={busy} className={i.done ? '' : 'primary'} onClick={() => toggleDone(i)}>
+        {i.done ? 'Reabrir' : 'Concluir'}
+      </button>}
+      <button onClick={() => {setDraft(i); window.scrollTo(0,0)}}>Editar</button>
+      <button disabled={busy} onClick={() => confirm('Excluir “' + i.title + '”?') && save(items.filter(x => x.id !== i.id))}>Excluir</button></footer>
+    </article>)}</div>
+    {!results.length && <aside>{query ? 'Nenhum resultado.' : reminders ? 'Seus lembretes vão aparecer aqui.' : 'Suas notas vão aparecer aqui.'}</aside>}
+    </>}
+    </>}
+    </div>
+    <nav aria-label="Menu principal">{tabs.map(f => <button key={f} aria-pressed={filter === f}
+      onClick={() => switchCategory(f)}>{f}</button>)}</nav>
+  </main>
+}

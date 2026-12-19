@@ -63,14 +63,18 @@ export default function App({user, persist, logout, busy, error, configure, clea
   const direction = useRef(0)
 
   useLayoutEffect(() => {
-    const offset = direction.current * 28
+    const mobile = window.matchMedia('(max-width: 1023px)').matches
+    const offset = direction.current * (mobile ? Math.min(28, Math.max(0, document.documentElement.clientWidth * 0.05 - 10)) : 28)
     direction.current = 0
     if (!offset || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const motion = category.current.animate([
+    const targets = mobile
+      ? [...category.current.querySelectorAll(':scope > :not(.agenda, .agenda-hero), :scope > .agenda > :not(.agenda-hero)')]
+      : [category.current]
+    const motions = targets.map(target => target.animate([
       { opacity: 0, transform: 'translateX(' + offset + 'px)' },
       { opacity: 1, transform: 'translateX(0)' }
-    ], { duration: 280, easing: 'cubic-bezier(.22,.72,.25,1)' })
-    return () => motion.cancel()
+    ], { duration: 280, easing: 'cubic-bezier(.22,.72,.25,1)' }))
+    return () => motions.forEach(motion => motion.cancel())
   }, [filter])
 
   function switchCategory(next) {

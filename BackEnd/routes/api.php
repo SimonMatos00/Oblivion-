@@ -24,9 +24,10 @@ try {
         $dados = json_decode(file_get_contents('php://input'), true);
         if (!is_array($dados)) resposta(['error'=>'Dados inválidos'], 400);
     }
+    $producao = defined('OBLIVION_PRODUCTION') || getenv('APP_ENV') === 'production';
     session_name('OBLIVION');
     session_start(['use_strict_mode'=>1, 'use_only_cookies'=>1, 'cookie_httponly'=>1,
-        'cookie_samesite'=>'Strict', 'cookie_secure'=>!empty($_SERVER['HTTPS']), 'cookie_path'=>'/api']);
+        'cookie_samesite'=>'Strict', 'cookie_secure'=>$producao || !empty($_SERVER['HTTPS']), 'cookie_path'=>'/api']);
     if ($path === '/api/sair') {
         session_destroy();
         setcookie('OBLIVION', '', time()-3600, '/api');
@@ -38,8 +39,19 @@ try {
     if ($metodo === 'PUT' && (!$id || ($dados['id'] ?? null) !== $id)) {
         resposta(['error'=>'Sessão alterada. Entre novamente.'], 401);
     }
-    $arquivo = getenv('OBLIVION_DB') ?: __DIR__ . '/../oblivion.sqlite';
-    $cadastro = new Cadastro(new PDO('sqlite:' . $arquivo));
+    if ($producao) {
+        $url = parse_url(getenv('DATABASE_URL') ?: trim((string) @file_get_contents(__DIR__ . '/../.database-url')));
+        if (!in_array($url['scheme'] ?? '', ['postgres', 'postgresql'], true)
+            || !isset($url['host'], $url['path'], $url['user'], $url['pass'])) {
+            throw new RuntimeException('DATABASE_URL inválida');
+        }
+        $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s;sslmode=verify-full;sslrootcert=/etc/ssl/certs/ca-certificates.crt',
+            $url['host'], $url['port'] ?? 5432, ltrim($url['path'], '/'));
+        $db = new PDO($dsn, rawurldecode($url['user']), rawurldecode($url['pass']));
+    } else {
+        $db = new PDO('sqlite:' . (getenv('OBLIVION_DB') ?: __DIR__ . '/../oblivion.sqlite'));
+    }
+    $cadastro = new Cadastro($db);
     if ($path === '/api/login' || $path === '/api/cadastro') {
         if (!is_string($dados['email'] ?? null) || !is_string($dados['senha'] ?? null)) {
             resposta(['error'=>'Preencha e-mail e senha.'], 422);

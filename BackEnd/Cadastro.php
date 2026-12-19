@@ -5,6 +5,8 @@ final class Cadastro
 {
     public function __construct(private PDO $db)
     {
+        // Em produção, o esquema é instalado pelo script postgres.sql.
+        if ($db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql') return;
         $db->exec('CREATE TABLE IF NOT EXISTS usuarios (
             id INTEGER PRIMARY KEY,
             email TEXT NOT NULL UNIQUE,
@@ -91,10 +93,11 @@ final class Cadastro
             resposta(['error' => 'Use pelo menos 8 caracteres e até 72 bytes na senha.'], 422);
         }
         if ($novo) {
-            $stmt = $this->db->prepare('INSERT INTO usuarios(email,senha,nome) VALUES (?,?,?) ON CONFLICT(email) DO NOTHING');
+            $stmt = $this->db->prepare('INSERT INTO usuarios(email,senha,nome) VALUES (?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id');
             $stmt->execute([$email, password_hash($senha, PASSWORD_DEFAULT), $this->nome($nome)]);
-            if (!$stmt->rowCount()) resposta(['error' => 'E-mail já cadastrado. Entre na sua conta.'], 409);
-            return (int) $this->db->lastInsertId();
+            $id = $stmt->fetchColumn();
+            if ($id === false) resposta(['error' => 'E-mail já cadastrado. Entre na sua conta.'], 409);
+            return (int) $id;
         }
         $stmt = $this->db->prepare('SELECT id,senha FROM usuarios WHERE email=?');
         $stmt->execute([$email]);

@@ -175,7 +175,7 @@ article small + small{margin-top:6px}
 
 .category-content{display:flow-root}
 body{overflow-x:clip}
-@media (prefers-reduced-motion:no-preference){
+@media (min-width:1024px) and (prefers-reduced-motion:no-preference){
   nav button{transition:background-color 180ms ease,color 180ms ease}
 }
 
@@ -312,6 +312,7 @@ main:has(.agenda-hero) :is(.bell,.search-toggle) {
   pointer-events:none;
 }
 @media(max-width:1023px){
+  .agenda-hero{background:#101010}
   .agenda-hero{width:100vw;margin-inline:calc(50% - 50vw)}
   .agenda-hero .agenda-heading{padding-inline:5vw}
 }

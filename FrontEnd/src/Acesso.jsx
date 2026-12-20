@@ -58,6 +58,12 @@ export default function Acesso() {
     try {
       const account = await api(path, data)
       setUser(account || null)
+      if (path === 'excluir') {
+        localStorage.removeItem('oblivion.notifications.' + data.id)
+        for (const key of Object.keys(localStorage)) {
+          if (key.startsWith('oblivion.notice.' + data.id + '.')) localStorage.removeItem(key)
+        }
+      }
       if (account && (path === 'login' || path === 'cadastro')) setWelcome('loading')
       if (path === 'notas') localStorage.setItem('oblivion.records', crypto.randomUUID())
       setNovo(false)
@@ -77,9 +83,9 @@ export default function Acesso() {
 
   function submit(event) {
     event.preventDefault()
-    const {email, senha, confirmar, nome} = Object.fromEntries(new FormData(event.currentTarget))
+    const {email, senha, confirmar, nome, lembrar} = Object.fromEntries(new FormData(event.currentTarget))
     if (novo && senha !== confirmar) return setError('As senhas precisam ser iguais.')
-    change(novo ? 'cadastro' : 'login', {email, senha, nome})
+    change(novo ? 'cadastro' : 'login', {email, senha, nome, lembrar: lembrar === 'on'})
   }
 
   if (user && welcome) return <main className="welcome" data-theme={user.tema}>
@@ -93,6 +99,7 @@ export default function Acesso() {
   </main>
   if (user) return <App key={user.id} user={user} busy={busy} error={error}
     configure={data => change('conta', {...data, id:user.id})} clearError={() => setError('')}
+    excluir={senha => change('excluir', {senha, id:user.id})}
     logout={() => change('sair', {})}
     persist={notas => change('notas', {notas, id:user.id, versao:user.versao})}/>
   if (checking) return <main className="access" role="status">Verificando sessão…</main>
@@ -109,6 +116,10 @@ export default function Acesso() {
         <label>Senha<input type="password" name="senha" autoComplete={novo?'new-password':'current-password'} required minLength={8}/></label>
         {novo && <><small>Use pelo menos 8 caracteres.</small>
           <label>Confirmar senha<input type="password" name="confirmar" autoComplete="new-password" required minLength={8}/></label></>}
+        <label className="remember-device">
+          <input type="checkbox" name="lembrar" disabled={busy}/>
+          <span>Lembrar de mim<small>Por 30 dias neste dispositivo</small></span>
+        </label>
         {error && <p role="alert">{error}</p>}
         <button disabled={busy} className="primary">{busy?'Aguarde…':novo?'Criar conta':'Entrar'}</button>
       </form>

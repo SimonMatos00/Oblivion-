@@ -1,0 +1,70 @@
+name: Publicar backend no alwaysdata
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'BackEnd/**'
+      - '.github/workflows/alwaysdata.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alwaysdata-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Validar PHP e arquivos
+        working-directory: BackEnd
+        run: |
+          set -euo pipefail
+          test -s public/.htaccess
+          for file in Cadastro.php routes/api.php public/index.php; do
+            test -s "$file"
+            php -l "$file"
+          done
+
+      - name: Enviar arquivos por SFTP
+        working-directory: BackEnd
+        env:
+          DEPLOY_KEY: ${{ secrets.ALWAYSDATA_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_KEY:?Cadastre ALWAYSDATA_SSH_KEY no GitHub Actions}"
+          umask 077
+          key="$RUNNER_TEMP/oblivion_key"
+          hosts="$RUNNER_TEMP/oblivion_hosts"
+          trap 'rm -f "$key" "$hosts"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$key"
+          unset DEPLOY_KEY
+          ssh-keygen -y -P '' -f "$key" > /dev/null
+          echo 'ssh-matos.alwaysdata.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILFC808n0lKFAA1QsutTFWO+pNyuUo7I1FlCqLn60uO2' > "$hosts"
+          sftp -b - -i "$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$hosts" -o ConnectTimeout=20 matos@ssh-matos.alwaysdata.net <<'SFTP'
+          cd /home/matos/oblivion
+          put Cadastro.php .Cadastro.next
+          put routes/api.php .api.next
+          put public/index.php .index.next
+          put public/.htaccess .htaccess.next
+          rename .Cadastro.next Cadastro.php
+          rename .api.next routes/api.php
+          rename .index.next public/index.php
+          rename .htaccess.next public/.htaccess
+          SFTP
+
+      - name: Conferir a API publicada
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 15 https://matos.alwaysdata.net/api/health |
+            jq -e '.app == "Oblivion" and .status == "ok"'

@@ -25,7 +25,7 @@ function DayList({date, list, busy, toggleDone, today = false}) {
   </>
 }
 
-export default function Geral({items, now, day, choose, busy, toggleDone}) {
+export default function Geral({items, now, day, choose, busy, toggleDone, capa}) {
   const today = dateKey(new Date(now))
   const selected = day || today
   const date = new Date(selected + 'T12:00:00')
@@ -43,8 +43,8 @@ export default function Geral({items, now, day, choose, busy, toggleDone}) {
   return <section className="agenda">
     <div className="agenda-hero">
       <picture>
-        <source media="(min-width: 1024px)" srcSet="/agenda-panorama.webp"/>
-        <img src="/agenda-lago.jpg" alt="" decoding="async"/>
+        {!capa && <source media="(min-width: 1024px)" srcSet="/agenda-panorama.webp"/>}
+        <img className={capa ? 'custom-cover' : undefined} src={capa || "/agenda-lago.jpg"} alt="" decoding="async"/>
       </picture>
       <div className="agenda-heading">
       <h1>Geral</h1>

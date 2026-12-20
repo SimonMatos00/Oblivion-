@@ -65,7 +65,79 @@ function FotoPerfil({user, configure, busy, clearError}) {
   </>
 }
 
-export default function Configuracoes({user, configure, busy, logout, clearError}) {
+function Capa({campo, titulo, padrao, atual, configure, busy, clearError}) {
+  const input = useRef(null)
+  const [preview, setPreview] = useState('')
+  const [feedback, setFeedback] = useState('')
+  const [processing, setProcessing] = useState(false)
+  async function escolher(event) {
+    const file = event.target.files[0]
+    if (!file) return
+    event.target.value = ''
+    clearError()
+    setFeedback('')
+    setPreview('')
+    if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 10 * 1024 * 1024) {
+      setFeedback('Escolha um JPG, PNG ou WebP de até 10 MB.')
+      return
+    }
+    setProcessing(true)
+    let imagem
+    try {
+      imagem = await createImageBitmap(file)
+      const canvas = document.createElement('canvas')
+      const escala = Math.min(1, 1920 / Math.max(imagem.width, imagem.height))
+      canvas.width = Math.max(1, Math.round(imagem.width * escala))
+      canvas.height = Math.max(1, Math.round(imagem.height * escala))
+      const ctx = canvas.getContext('2d')
+      ctx.imageSmoothingQuality = 'high'
+      ctx.drawImage(imagem, 0, 0, canvas.width, canvas.height)
+      for (const qualidade of [.86, .72, .55, .4]) {
+        const jpeg = canvas.toDataURL('image/jpeg', qualidade)
+        if (jpeg.startsWith('data:image/jpeg;base64,') && jpeg.length <= 1500000) {
+          setPreview(jpeg)
+          return
+        }
+      }
+      setFeedback('Escolha uma imagem menor.')
+    } catch {
+      setFeedback('Não foi possível abrir esta imagem.')
+    } finally {
+      imagem?.close()
+      setProcessing(false)
+    }
+  }
+  async function salvar(imagem) {
+    setFeedback('')
+    if (await configure({capa:campo, imagem})) {
+      setPreview('')
+      setFeedback(imagem ? 'Capa salva.' : 'Capa padrão restaurada.')
+    } else setFeedback('Não foi possível salvar a capa. Confira o aviso no topo.')
+  }
+  return <div className="cover-choice" role="group" aria-label={titulo}>
+    <div className="cover-preview">
+      <img src={preview || atual || padrao} alt=""/>
+      <b>{titulo}</b>
+    </div>
+    <input hidden ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={escolher}/>
+    <button disabled={busy || processing} onClick={() => input.current.click()}>
+      {processing ? 'Preparando…' : 'Trocar imagem'}
+    </button>
+    {preview ? <>
+      <button className="primary" disabled={busy} onClick={() => salvar(preview.split(',')[1])}>Salvar capa</button>
+      <button disabled={busy} onClick={() => setPreview('')}>Cancelar</button>
+    </> : atual && <button disabled={busy || processing} onClick={() => salvar(null)}>Restaurar padrão</button>}
+    <small role="status">{feedback}</small>
+  </div>
+}
+
+function espaco(bytes) {
+  const divisor = bytes >= 1000000 ? 1000000 : bytes >= 1000 ? 1000 : 1
+  return (bytes / divisor).toLocaleString('pt-BR', {maximumFractionDigits:2}) +
+    (divisor === 1 ? ' B' : divisor === 1000 ? ' KB' : ' MB')
+}
+
+export default function Configuracoes({user, configure, busy, logout, clearError, excluir, error, storageWarning}) {
   const [message, setMessage] = useState('')
   async function save(data, success) {
     setMessage('')
@@ -94,6 +166,23 @@ export default function Configuracoes({user, configure, busy, logout, clearError
         aria-pressed={user.tema === tema} onClick={() => save({tema}, 'Tema atualizado.')}>
         {tema === 'escuro' ? 'Escuro' : 'Claro'}</button>)}
     </div>
+    <h2>Capas</h2>
+    <small>Escolha uma imagem JPG, PNG ou WebP de até 10 MB por capa. O recorte se adapta à tela.</small>
+    <div className="cover-grid">
+      {[
+        ['geral','Geral','/agenda-panorama.webp'],
+        ['notas_capa','Notas','/notas-panorama.webp'],
+        ['lembretes','Lembretes','/lembretes-panorama.webp']
+      ].map(([campo,titulo,padrao]) => <Capa key={campo} atual={user.capas?.[campo]}
+        {...{campo,titulo,padrao,configure,busy,clearError}}/>)}
+    </div>
+    <h2>Armazenamento</h2>
+    {user.limite ? <>
+      <b>{espaco(Math.max(0,user.limite-user.usado))} disponíveis</b>
+      <progress aria-label="Armazenamento usado" value={user.usado} max={user.limite}/>
+      <small>{espaco(user.usado)} usados de {espaco(user.limite)} em notas, lembretes, foto e capas.</small>
+      {storageWarning}
+    </> : <small>Uso indisponível no momento.</small>}
     <h2>Conta</h2>
     <p>{user.email}</p>
     <form onSubmit={event => {
@@ -115,5 +204,22 @@ export default function Configuracoes({user, configure, busy, logout, clearError
     </details>
     <p role="status">{message}</p>
     <button onClick={logout} disabled={busy}>Sair da conta</button>
+    <details className="delete-account">
+      <summary>Excluir conta</summary>
+      <p>Isso apagará permanentemente seu perfil, suas notas, seus lembretes e suas capas.</p>
+      <form onSubmit={async event => {
+        event.preventDefault()
+        const form = event.currentTarget
+        if (!confirm('Excluir definitivamente a conta ' + user.email + ' e todos os seus dados?')) return
+        const senha = new FormData(form).get('senha')
+        form.reset()
+        await excluir(senha)
+      }}>
+        <input hidden readOnly autoComplete="username" value={user.email}/>
+        <label>Senha atual<input type="password" name="senha" autoComplete="current-password" required/></label>
+        {error && <small role="alert">{error}</small>}
+        <button disabled={busy}>Excluir minha conta definitivamente</button>
+      </form>
+    </details>
   </section>
 }

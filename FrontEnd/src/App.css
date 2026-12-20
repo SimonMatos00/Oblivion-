@@ -33,20 +33,43 @@ aside{text-align:center;padding:36px 10px;opacity:.78}
 
 ::placeholder{color:light-dark(#555,#aaa)}
 
-:root{--menu-height:calc(72px + env(safe-area-inset-bottom, 0px))}
+:root{--menu-height:calc(88px + env(safe-area-inset-bottom, 0px))}
 html{scroll-padding-bottom:calc(var(--menu-height) + 16px)}
 main{padding-bottom:calc(var(--menu-height) + 24px)}
 .search{display:block;width:100%;margin:0}#search-panel + section{margin-top:18px}
-nav{
+.tab-bar{
+  --surface:light-dark(#171717,#f7f7f7);
+  --ink:light-dark(#fff,#111);
+  --page:light-dark(white,black);
   position:fixed;inset:auto 0 0;z-index:10;
-  height:var(--menu-height);padding:0 12px env(safe-area-inset-bottom, 0px);
-  background:light-dark(white,black);border-top:1px solid light-dark(#ccc,#333);
-  justify-content:center;flex-wrap:nowrap;gap:6px
+  height:var(--menu-height);padding-bottom:env(safe-area-inset-bottom,0px);
+  background:linear-gradient(transparent,var(--page) 27px,var(--surface) 27px);
+  justify-content:center;color:var(--ink)
 }
-nav button{
-  flex:1 1 0;min-width:0;max-width:164px;min-height:44px;
-  padding:10px 2px;background:transparent;border-color:transparent;
-  font-size:clamp(12px,4vw,14px)
+.tab-track{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:min(100%,660px);height:100%}
+.tab-indicator{position:absolute;inset:27px auto auto 0;width:25%;pointer-events:none}
+.tab-indicator::before,.tab-indicator::after{content:"";position:absolute;left:50%;transform:translateX(-50%)}
+.tab-indicator::before{
+  width:70px;height:30px;background:var(--page);
+  clip-path:path("M0 0 H70 Q65 0 64 5 A29.5 29.5 0 0 1 6 5 Q5 0 0 0Z")
+}
+.tab-indicator::after{
+  top:-23px;width:46px;height:46px;border-radius:50%;
+  background:var(--surface);box-shadow:0 0 0 4px var(--page)
+}
+.tab-bar button,.tab-bar button[aria-pressed]:hover{
+  position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;
+  gap:5px;padding:34px 0 0;min-width:0;border:0;border-radius:0;
+  background:transparent;color:inherit;font-size:clamp(10px,2.95vw,13px);font-weight:500
+}
+.tab-bar button:focus-visible{outline:2px solid currentColor;outline-offset:-4px}
+.tab-bar button[aria-pressed=true]{font-weight:650}
+.tab-bar svg{width:22px;height:22px}
+.tab-bar button[aria-pressed=true] svg{transform:translateY(-18px)}
+@media(prefers-reduced-motion:no-preference){
+  .tab-indicator{transition:transform 360ms cubic-bezier(.55,0,.18,1)}
+  .tab-bar svg{transition:transform 190ms ease-in-out}
+  .tab-bar button[aria-pressed=true] svg{transition:transform 290ms 105ms cubic-bezier(.2,1.45,.4,1)}
 }
 .access{max-width:470px;min-height:100svh;display:flex;flex-direction:column;justify-content:center;padding:32px 20px}
 .identity{display:grid;justify-items:center;gap:14px;font:28px Georgia;letter-spacing:.28em;padding-left:.28em}
@@ -59,6 +82,9 @@ nav button{
 .access label{display:grid;gap:8px;margin:0}
 .access input{width:100%;font-size:16px}
 .access small{margin:-10px 0 0}
+.access .remember-device{display:flex;gap:12px;cursor:pointer;min-height:44px}
+.remember-device input{width:19px;height:19px;margin:0;cursor:pointer}
+.remember-device small{display:block;margin:3px 0 0;opacity:.75}
 .access .primary{min-height:48px;margin-top:6px}
 [role=alert]{border-left:2px solid light-dark(black,white);padding:8px 14px;margin:8px 0}
 button:disabled{opacity:.65;cursor:wait}
@@ -74,8 +100,6 @@ button:disabled{opacity:.65;cursor:wait}
 .settings p,header span{overflow-wrap:anywhere}
 .settings .switch button{color:inherit}
 .settings .switch [aria-pressed=true]{color:light-dark(white,black)}
-nav button:first-child{flex-grow:1.35}
-nav button{font-size:clamp(11px,3.45vw,14px)}
 
 .hourly{display:flex;flex-wrap:nowrap;margin:16px 8px;cursor:pointer}
 .hourly input{width:18px;height:18px;flex:none;margin:0}
@@ -130,6 +154,28 @@ article small + small{margin-top:6px}
 .photo-settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .photo-settings .avatar{width:88px;height:88px;font-size:32px}
 .settings [role=status]:not(:empty){margin-top:12px}
+.cover-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:18px;margin-top:16px}
+.cover-choice{display:flex;flex-direction:column;gap:8px;min-width:0}
+.cover-preview{position:relative;aspect-ratio:2.3;overflow:hidden;border-radius:16px;background:#151515}
+.cover-preview img{width:100%;height:100%;object-fit:cover;position:absolute}
+.cover-preview b{position:absolute;inset:auto 0 0;padding:28px 14px 12px;color:white;background:linear-gradient(transparent,#000c)}
+.settings progress{display:block;width:100%;height:12px;margin:10px 0}
+.storage-warning{padding:16px;margin-bottom:20px;border-radius:16px;border:1px solid light-dark(#dbaf58,#805e24);background:light-dark(#fff6df,#271e10)}
+.storage-warning b{color:light-dark(#794700,#ffcf78)}
+.storage-warning p{font-size:14px;margin:6px 0 12px}
+.storage-warning div{display:flex;gap:8px;flex-wrap:wrap}
+.storage-warning button{flex:auto;padding:10px;font-size:13px}
+.settings .storage-warning{margin-top:16px}
+.settings .delete-account{margin-top:24px;border-top:1px solid var(--panel-edge)}
+.delete-account summary{color:light-dark(#a61920,#ff938b)}
+.delete-account button{background:#a61920;border-color:#a61920;color:white}
+.delete-account button:hover{background:#83121a;color:white}
+.delete-reminder{width:min(360px,90vw);padding:24px;border:1px solid var(--panel-edge);border-radius:22px;background:light-dark(white,#141414);color:inherit;box-shadow:0 16px 60px #0005}
+.delete-reminder::backdrop{background:#0009;backdrop-filter:blur(4px)}
+.delete-reminder h2{margin:0;font-size:22px}
+.delete-reminder p{overflow-wrap:anywhere;max-height:35dvh;overflow:auto}
+.delete-reminder button{flex:1;min-height:44px}
+.delete-reminder button:last-child{background:#a61920;color:white;border-color:transparent}
 
 #search-panel {
   display:grid;
@@ -175,9 +221,6 @@ article small + small{margin-top:6px}
 
 .category-content{display:flow-root}
 body{overflow-x:clip}
-@media (min-width:1024px) and (prefers-reduced-motion:no-preference){
-  nav button{transition:background-color 180ms ease,color 180ms ease}
-}
 
 .agenda-heading,.week-controls,.agenda article{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .agenda h1{margin:0}
@@ -195,10 +238,6 @@ body{overflow-x:clip}
 .agenda article b{flex:1;min-width:0}
 .agenda time{font-variant-numeric:tabular-nums}
 @media(max-width:480px){
-  nav{gap:2px;padding-inline:4px}
-  nav button{font-size:clamp(10px,3vw,13px)}
-  nav button:nth-child(2){flex-grow:.65}
-  nav button:nth-child(3){flex-grow:.7}
   .agenda{padding-inline:10px}
   .agenda article{padding:12px 8px;gap:8px}
 }
@@ -318,6 +357,7 @@ main:has(.agenda-hero) :is(.bell,.search-toggle) {
 }
 
 .notes-hero h1{margin:0}
+.agenda-hero img.custom-cover{object-position:center}
 .notes-hero{margin-bottom:0}
 @media(max-width:1023px){
   .notes-hero img{object-position:50% 62%}

@@ -6,6 +6,15 @@ import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 
 
 const tabs = ['Configurações', 'Geral', 'Notas', 'Lembretes']
+const tabIcons = {
+  'Configurações': <>
+    <path d="M4 6h3m4 0h9M4 12h10m4 0h2M4 18h5m4 0h7"/>
+    <circle cx="9" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="11" cy="18" r="2"/>
+  </>,
+  Geral: <path d="M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-4v-8H9v8H5a2 2 0 0 1-2-2Z"/>,
+  Notas: <path d="M6 3h12a2 2 0 0 1 2 2v10l-6 6H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM14 21v-6h6M8 8h8M8 12h5"/>,
+  Lembretes: <path d="M5 10a7 7 0 0 1 14 0c0 4 2 5 2 7H3c0-2 2-3 2-7ZM10 20a2.4 2.4 0 0 0 4 0M12 2v1"/>
+}
 const intervals = [5, 10, 15, 30, 60, 120, 1440]
 const blank = { title: '', body: '', due: '' }
 
@@ -15,7 +24,7 @@ function content(item) {
 }
 const permission = () => window.Notification?.permission ?? 'indisponível'
 
-export default function App({user, persist, logout, busy, error, configure, clearError}) {
+export default function App({user, persist, logout, busy, error, configure, clearError, excluir}) {
   const items = user.notas
   const [view] = useState(() => previous?.id === user.id ? previous : {})
   const [hash, setHash] = useState(location.hash)
@@ -60,6 +69,8 @@ export default function App({user, persist, logout, busy, error, configure, clea
 
 
   const category = useRef(null)
+  const deleteDialog = useRef(null)
+  const [pendingDelete, setPendingDelete] = useState(null)
   const direction = useRef(0)
 
   useLayoutEffect(() => {
@@ -114,6 +125,30 @@ export default function App({user, persist, logout, busy, error, configure, clea
     setSearchOpen(false)
   }
   const reminders = filter === 'Lembretes'
+  const reminderList = useRef(null)
+  function reviewReminders() {
+    if (!reminders) switchCategory('Lembretes')
+    else hideSearch()
+    requestAnimationFrame(() => {
+      reminderList.current?.focus({preventScroll:true})
+      reminderList.current?.scrollIntoView({block:'start'})
+    })
+  }
+  const storageWarning = user.limite > 0 && user.usado >= user.limite * .9 && (
+    <div className="storage-warning" role="status">
+      <b>{user.usado >= user.limite ? 'Armazenamento cheio' : 'Pouco espaço disponível'}</b>
+      <p>Você usou {Math.min(100, Math.floor(user.usado * 100 / user.limite))}% do espaço da conta.
+        {' '}Para continuar salvando, apague uma anotação ou um lembrete que não precisa mais.</p>
+      <div>
+        {items.some(item => !item.due) && <button onClick={() => {
+          if (filter !== 'Notas') switchCategory('Notas')
+          openLibrary()
+        }}>Revisar notas</button>}
+        {items.some(item => item.due) && <button onClick={reviewReminders}>Revisar lembretes</button>}
+      </div>
+    </div>
+  )
+  const capa = user.capas?.[reminders ? 'lembretes' : 'notas_capa']
   const original = drafts[filter] ?? blank
   const draft = original.notes ? {...original, body:content(original), notes:''} : original
   const customLead = draft.customLead || (draft.lead > 0 && !intervals.includes(draft.lead))
@@ -341,8 +376,8 @@ export default function App({user, persist, logout, busy, error, configure, clea
         }}>Excluir</button>
       </footer>
     </section> : filter === 'Geral' ?
-      <Geral {...{items, now, day, choose, busy, toggleDone}}/> : filter === 'Configurações' ?
-      <Configuracoes {...{user, configure, busy, logout, clearError}}/> : <>
+      <Geral capa={user.capas?.geral} {...{items, now, day, choose, busy, toggleDone}}/> : filter === 'Configurações' ?
+      <Configuracoes {...{user, configure, busy, logout, clearError, excluir, error, storageWarning}}/> : <>
     {library ? <div className="library-heading">
       <button onClick={() => {
         hideSearch()
@@ -352,8 +387,8 @@ export default function App({user, persist, logout, busy, error, configure, clea
       <h1>Minhas anotações</h1>
     </div> : <div className="agenda-hero notes-hero">
       <picture>
-        <source media="(min-width: 1024px)" srcSet={reminders ? "/lembretes-panorama.webp" : "/notas-panorama.webp"}/>
-        <img src={reminders ? "/lembretes-estrada.jpg" : "/notas-costa.jpg"} alt="" decoding="async"/>
+        {!capa && <source media="(min-width: 1024px)" srcSet={reminders ? "/lembretes-panorama.webp" : "/notas-panorama.webp"}/>}
+        <img className={capa ? 'custom-cover' : undefined} src={capa || (reminders ? "/lembretes-estrada.jpg" : "/notas-costa.jpg")} alt="" decoding="async"/>
       </picture>
       <div className="agenda-heading"><h1>{filter}</h1></div>
     </div>}
@@ -369,6 +404,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
         }}/></div>
     </div>
     {!library && <section>
+      {storageWarning}
       {reminders ? <h2>{draft.id ? 'Editar lembrete' : 'Novo lembrete'}</h2> :
         <h2>{draft.id ? 'Editar nota' : 'Nova nota'}</h2>}
       <form onSubmit={submit}>
@@ -415,7 +451,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
     {!library && !reminders ? <button className="open-library" onClick={() => openLibrary()}>
       Minhas anotações <span aria-hidden="true">→</span>
     </button> : <>
-    <div className="grid">{results.map(i => !i.due ?
+    <div className="grid" ref={reminders ? reminderList : null} tabIndex={reminders ? -1 : undefined}>{results.map(i => !i.due ?
       <a className="note-title" key={i.id} href={'#nota/' + encodeURIComponent(i.id)}
         onClick={event => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -434,13 +470,40 @@ export default function App({user, persist, logout, busy, error, configure, clea
         {i.done ? 'Reabrir' : 'Concluir'}
       </button>}
       <button onClick={() => {setDraft(i); window.scrollTo(0,0)}}>Editar</button>
-      <button disabled={busy} onClick={() => confirm('Excluir “' + i.title + '”?') && save(items.filter(x => x.id !== i.id))}>Excluir</button></footer>
+      <button disabled={busy} onClick={() => {
+        setPendingDelete(i)
+        deleteDialog.current.showModal()
+      }}>Excluir</button></footer>
     </article>)}</div>
     {!results.length && <aside>{query ? 'Nenhum resultado.' : reminders ? 'Seus lembretes vão aparecer aqui.' : 'Suas notas vão aparecer aqui.'}</aside>}
     </>}
     </>}
     </div>
-    <nav aria-label="Menu principal">{tabs.map(f => <button key={f} aria-pressed={filter === f}
-      onClick={() => switchCategory(f)}>{f}</button>)}</nav>
+    <dialog className="delete-reminder" ref={deleteDialog} aria-labelledby="delete-title"
+      aria-describedby="delete-description" onClose={() => setPendingDelete(null)}>
+      <h2 id="delete-title">Deseja Excluir?</h2>
+      <p id="delete-description">O lembrete “{pendingDelete?.title}” será apagado.</p>
+      <footer>
+        <button onClick={() => deleteDialog.current.close()}>Cancelar</button>
+        <button disabled={busy || !pendingDelete} onClick={async () => {
+          const id = pendingDelete.id
+          deleteDialog.current.close()
+          if (await persist(items.filter(item => item.id !== id)) && draft.id === id) setDraft(blank)
+        }}>Excluir</button>
+      </footer>
+    </dialog>
+    <nav className="tab-bar" aria-label="Menu principal">
+      <div className="tab-track">
+        <span className="tab-indicator" aria-hidden="true"
+          style={{transform: 'translateX(' + tabs.indexOf(filter) * 100 + '%)'}}/>
+        {tabs.map(f => <button key={f} aria-pressed={filter === f} onClick={() => switchCategory(f)}>
+          <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+            strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            {tabIcons[f]}
+          </svg>
+          {f}
+        </button>)}
+      </div>
+    </nav>
   </main>
 }

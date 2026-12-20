@@ -1,4 +1,4 @@
-const version = 'oblivion-64'
+const version = 'oblivion-65'
 const covers = new Set([
   '/lembretes-estrada.jpg', '/lembretes-panorama.webp',
   '/notas-costa.jpg', '/notas-panorama.webp',
@@ -45,7 +45,7 @@ async function notificationIcon(id) {
     const cache = await caches.open('oblivion-avatar')
     const response = await cache.match('/notification-avatar')
     const avatar = await response?.json()
-    if (avatar && avatar.id === id && avatar.foto?.startsWith('data:image/jpeg;base64,')) return avatar.foto
+    if (avatar && avatar.id === id && avatar.foto?.startsWith('data:image/png;base64,')) return avatar.foto
   } catch {
     // O armazenamento do navegador pode estar indisponível.
   }
@@ -55,10 +55,14 @@ async function notificationIcon(id) {
 async function showReminder(notice) {
   const options = {
     body:notice.body, tag:notice.tag, renotify:true, icon:await notificationIcon(notice.data?.id),
-    vibrate:[180,90,180], data:notice.data
+    silent:false, vibrate:[180,90,180], data:notice.data
   }
   if (notice.data?.item) options.actions = [{action:'concluir',title:'Concluir'}]
   await self.registration.showNotification(notice.title || 'Oblivion', options)
+  const windows = await self.clients.matchAll({type:'window',includeUncontrolled:true})
+  for (const client of windows) {
+    if (client.visibilityState === 'visible') client.postMessage({type:'oblivion:aviso',data:notice.data})
+  }
 }
 
 self.addEventListener('push', event => {

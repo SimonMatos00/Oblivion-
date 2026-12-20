@@ -12,7 +12,7 @@ function verificar(bool $ok,string $nome): void {
 }
 
 $due = strtotime('2026-10-23 12:00 UTC');
-$item = ['id'=>'abc','due'=>'2026-10-23T09:00','title'=>'Exemplo','hourly'=>true,'lead'=>10];
+$item = ['id'=>'abc','due'=>'2026-10-23T09:00','title'=>'Exemplo','body'=>'Conteúdo do aviso','hourly'=>true,'lead'=>10];
 $row = ['usuario'=>8,'inicio'=>$due-3600,'fuso'=>'America/Sao_Paulo','enviados'=>'{}'];
 [$msgs,,$next] = Push::planejar([$item],$row,$due-900);
 verificar(!$msgs && $next===$due-600,'próxima execução');
@@ -20,6 +20,7 @@ foreach ([-600,0,3600,7200] as $delta) {
     [$msgs,,$next] = Push::planejar([$item],$row,$due+$delta+15);
     verificar(count($msgs)===1 && $next===$due+($delta<0 ? 0 : $delta+3600),'aviso ou repetição');
     $message = reset($msgs);
+    verificar($message['payload']['title']===$item['title'] && $message['payload']['body']===$item['body'],'título e texto');
     verificar($message['payload']['data'] === ['id'=>8,'item'=>'abc','due'=>$item['due']],'ação da notificação');
     $row['enviados'] = json_encode([key($msgs)=>$message['slot']]);
     verificar(!Push::planejar([$item],$row,$due+$delta+55)[0],'duplicação');

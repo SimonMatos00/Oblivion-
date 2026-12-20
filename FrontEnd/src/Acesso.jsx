@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { previous, remember } from './navigation'
 import App from './App'
 import { unsubscribeBrowser } from './push'
+import { portrait } from './reminders'
 
 async function api(path, data) {
   const response = await fetch('/api/' + path, {
@@ -39,10 +40,11 @@ export default function Acesso() {
   useEffect(() => {
     if (checking || !('caches' in window)) return
     let cancelled = false
-    caches.open('oblivion-avatar').then(cache => {
+    caches.open('oblivion-avatar').then(async cache => {
+      const foto = await portrait(user?.foto)
       if (cancelled) return
-      if (!user?.foto) return cache.delete('/notification-avatar')
-      return cache.put('/notification-avatar', new Response(JSON.stringify({id:user.id,foto:user.foto})))
+      if (!user?.foto || !foto.startsWith('data:')) return cache.delete('/notification-avatar')
+      return cache.put('/notification-avatar', new Response(JSON.stringify({id:user.id,foto})))
     }).catch(() => {})
     return () => { cancelled = true }
   }, [checking,user?.id,user?.foto])

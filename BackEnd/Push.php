@@ -97,9 +97,10 @@ final class Push
                 continue;
             }
             if ($slot < $row['inicio']-60 || $now-$slot > 86400) continue;
+            $body = trim(($item['body'] ?? '')."\n".($item['notes'] ?? ''));
             $messages[$key] = ['slot'=>$slot,'ttl'=>$now<$due ? $due-$now : ($repeat ? $slot+3600-$now : 3600),
-                'payload'=>['title'=>$prefix . ' · ' . $date->format('d/m H:i'),
-                    'body'=>mb_substr($item['title'],0,180),
+                'payload'=>['title'=>mb_substr($item['title'],0,120),
+                    'body'=>$body === '' ? $prefix . ' · ' . $date->format('d/m H:i') : mb_substr($body,0,400),
                     'data'=>['id'=>(int)$row['usuario'],'item'=>$item['id'],'due'=>$item['due']],
                     'tag'=>$row['usuario'].'-'.mb_substr($item['id'],0,80)]];
         }

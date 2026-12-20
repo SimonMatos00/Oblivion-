@@ -26,6 +26,45 @@ function content(item) {
 }
 const permission = () => window.Notification?.permission ?? 'indisponível'
 
+function ReminderBanner({user,busy,toggleDone}) {
+  const [queue, setQueue] = useState([])
+  const current = queue[0]
+  const item = current && user.notas.find(i => i.id === current.item && i.due === current.due && !i.done)
+  function dismiss() {
+    setQueue(old => old.slice(1))
+  }
+  useEffect(() => {
+    function receive(event) {
+      const data = event.type === 'message'
+        ? event.data?.type === 'oblivion:aviso' && event.data.data
+        : event.detail
+      if (document.hidden || data?.id !== user.id) return
+      setQueue(old => old.some(n => n.item === data.item && n.due === data.due) ? old : [...old,data])
+    }
+    navigator.serviceWorker?.addEventListener('message',receive)
+    window.addEventListener('oblivion:aviso',receive)
+    return () => {
+      navigator.serviceWorker?.removeEventListener('message',receive)
+      window.removeEventListener('oblivion:aviso',receive)
+    }
+  }, [user.id])
+  useEffect(() => {
+    if (!current) return
+    const timeout = setTimeout(dismiss,item ? 12000 : 0)
+    return () => clearTimeout(timeout)
+  }, [current,item])
+  if (!item) return null
+  return <div className="reminder-banner">
+    <img src={user.foto || '/eagle-192.png'} alt=""/>
+    <div role="alert">
+      <b>{item.title}</b>
+      <p>{content(item).trim() || item.due.slice(11,16)}</p>
+    </div>
+    <button aria-label="Fechar aviso" onClick={dismiss}>×</button>
+    <button className="primary" disabled={busy} onClick={() => toggleDone(item)}>Concluir</button>
+  </div>
+}
+
 export default function App({user, persist, logout, busy, error, configure, clearError, excluir}) {
   const items = user.notas
   const [view] = useState(() => previous?.id === user.id ? previous : {})
@@ -109,6 +148,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
   }, [filter])
 
   function switchCategory(next) {
+    if (next !== filter) setListOpen(false)
     if (next === filter && !note && !library) return
     direction.current = Math.sign(tabs.indexOf(next) - tabs.indexOf(filter))
     if (note || library) closeNote()
@@ -145,6 +185,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
   }
   const reminders = filter === 'Lembretes'
   const reminderList = useRef(null)
+  const [listOpen, setListOpen] = useState(false)
   function reviewReminders() {
     if (!reminders) switchCategory('Lembretes')
     else hideSearch()
@@ -350,10 +391,27 @@ export default function App({user, persist, logout, busy, error, configure, clea
     let cancelled = false
     const check = () => checkReminders(user.id, pending, () => cancelled)
     check()
-    const timer = setInterval(check, 5000)
+    let timer
+    function scheduleCheck() {
+      const now = Date.now()
+      let next = now + 60000
+      for (const item of pending) {
+        const due = Date.parse(item.due)
+        const early = due - (item.lead || 0) * 60000
+        if (early > now) next = Math.min(next,early)
+        if (due > now) next = Math.min(next,due)
+        else if (item.hourly && Number.isFinite(due)) next = Math.min(next,now + 3600000 - (now-due)%3600000)
+      }
+      timer = setTimeout(() => { check(); scheduleCheck() }, Math.max(1,next-Date.now()))
+    }
+    scheduleCheck()
+    window.addEventListener('online',check)
+    window.addEventListener('focus',check)
     return () => {
       cancelled = true
-      clearInterval(timer)
+      clearTimeout(timer)
+      window.removeEventListener('online',check)
+      window.removeEventListener('focus',check)
     }
   }, [items, active, background, user.id])
 
@@ -395,6 +453,8 @@ export default function App({user, persist, logout, busy, error, configure, clea
       (!term || [i.title, i.body, i.notes].join(' ').toLowerCase().includes(term)))
   }, [items, canSearch, library, reminders, query])
 
+  const stackable = reminders && results.length > 1 && !query
+  const stacked = stackable && !listOpen
   const name = user.nome?.trim() || 'usuário'
   const noticeLabel = active ? 'Notificações ligadas' : 'Notificações desligadas'
   const bell = <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -408,7 +468,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
     swipe.current = null
     if (event.touches.length !== 1 || !window.matchMedia('(max-width: 1023px)').matches ||
         panelOpen || pendingDelete || !window.getSelection()?.isCollapsed ||
-        event.target.closest('input, textarea, select, label, [contenteditable], dialog, nav, #notice-panel')) return
+        event.target.closest('input, textarea, select, label, [contenteditable], dialog, nav, #notice-panel, .reminder-banner')) return
     const {clientX, clientY} = event.touches[0]
     // Preserve os gestos de navegação do sistema nas bordas.
     if (clientX < 20 || clientX > window.innerWidth - 20) return
@@ -438,6 +498,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
 
   return <main className="category-screen" onTouchStart={startSwipe} onTouchMove={trackSwipe}
     onTouchEnd={endSwipe} onTouchCancel={() => { swipe.current = null }}>
+    {active && <ReminderBanner {...{user,busy,toggleDone}}/>}
     <header className="profile-bar">
       <div className="profile-name">
         <span className="avatar" aria-hidden="true">{user.foto ? <img src={user.foto} alt=""/> : Array.from(name)[0].toLocaleUpperCase('pt-BR')}</span>
@@ -571,7 +632,17 @@ export default function App({user, persist, logout, busy, error, configure, clea
     {!library && !reminders ? <button className="open-library" onClick={() => openLibrary()}>
       Minhas anotações <span aria-hidden="true">→</span>
     </button> : <>
-    <div className="grid" ref={reminders ? reminderList : null} tabIndex={reminders ? -1 : undefined}>{results.map(i => !i.due ?
+    <div className={reminders ? 'reminder-deck' : 'grid'} data-stacked={stacked}
+      ref={reminders ? reminderList : null} tabIndex={reminders ? -1 : undefined}>
+    {stackable && <button className="deck-toggle" aria-expanded={listOpen} aria-controls="saved-reminders"
+      onClick={() => setListOpen(open => !open)}>
+      <span>{results.length} lembretes</span>
+      <span>{listOpen ? 'Recolher' : 'Ver todos'} <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="m3 6 5 5 5-5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"/>
+      </svg></span>
+    </button>}
+    <div id={reminders ? 'saved-reminders' : undefined} className={reminders ? 'deck-cards' : 'note-links'}>
+    {results.map((i, index) => !i.due ?
       <a className="note-title" key={i.id} href={'#nota/' + encodeURIComponent(i.id)}
         onClick={event => {
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -580,12 +651,15 @@ export default function App({user, persist, logout, busy, error, configure, clea
           history.pushState({notePage:true}, '', event.currentTarget.href)
           setHash(location.hash)
           window.scrollTo(0,0)
-        }}>{i.title}</a> : <article key={i.id}>
+        }}>{i.title}</a> : <div key={i.id} className="deck-row" inert={stacked && index > 0}
+          style={{'--delay': Math.min(index, 5) * 40 + 'ms'}}>
+      <div><article>
+      <h2>{i.title}</h2>
+      {content(i) && <p>{content(i)}</p>}
       <small>{i.due ? (i.done ? 'Concluído · ' : Date.parse(i.due) <= now ? 'Vencido · ' : '') + new Date(i.due).toLocaleString('pt-BR') : 'Nota'}</small>
       {i.lead > 0 && !i.done && <small>Aviso {duration(i.lead)} antes</small>}
       {i.due && i.hourly && !i.done && <small>A cada hora até concluir</small>}
-      <h2>{i.title}</h2>{content(i) && <p>{content(i)}</p>}
-      <footer>
+      <div className="deck-actions" inert={stacked}><div><footer>
       {i.due && <button disabled={busy} className={i.done ? '' : 'primary'} onClick={() => toggleDone(i)}>
         {i.done ? 'Reabrir' : 'Concluir'}
       </button>}
@@ -593,8 +667,8 @@ export default function App({user, persist, logout, busy, error, configure, clea
       <button disabled={busy} onClick={() => {
         setPendingDelete(i)
         deleteDialog.current.showModal()
-      }}>Excluir</button></footer>
-    </article>)}</div>
+      }}>Excluir</button></footer></div></div>
+    </article></div></div>)}</div></div>
     {!results.length && <aside>{query ? 'Nenhum resultado.' : reminders ? 'Seus lembretes vão aparecer aqui.' : 'Suas notas vão aparecer aqui.'}</aside>}
     </>}
     </>}

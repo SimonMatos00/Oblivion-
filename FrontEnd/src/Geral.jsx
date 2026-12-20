@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react'
+
 const weekdays = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 const waves = Array.from({length:20}, (_,i) =>
   `M-10 ${85+i*5} C100 ${180+i*3} 170 ${-95+i*8} 271 ${48+i*3} S390 ${50+i*6} 420 45`).join(' ')
@@ -45,6 +47,19 @@ export default function Geral({items, now, day, choose, busy, toggleDone, capa})
   const date = new Date(selected + 'T12:00:00')
   const index = (date.getDay()+6)%7
   const first = shift(date, -index)
+  const row = useRef(null)
+  const start = dateKey(first)
+  const previous = useRef(start)
+  useLayoutEffect(() => {
+    const from = previous.current
+    previous.current = start
+    if (from === start || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const slide = row.current.animate([
+      {transform: start > from ? 'translateX(14%)' : 'translateX(-14%)', opacity: 0.25},
+      {transform: 'translateX(0)', opacity: 1}
+    ], {duration: 270, easing: 'cubic-bezier(.22,.75,.25,1)'})
+    return () => slide.cancel()
+  }, [start])
   const week = weekdays.map((label, index) => {
     const current = shift(first, index)
     return {label, current, key:dateKey(current), reminders:[]}
@@ -74,7 +89,9 @@ export default function Geral({items, now, day, choose, busy, toggleDone, capa})
       <button aria-label="Semana anterior" onClick={() => choose(dateKey(shift(date,-7)))}>‹</button>
       <button aria-label="Próxima semana" onClick={() => choose(dateKey(shift(date,7)))}>›</button>
     </div>
-    <div className="week-days" role="group" aria-label="Dias da semana">
+    <div className="week-window">
+    <div ref={row} className="week-days" role="group" aria-label="Dias da semana">
+      <span aria-hidden="true" className="week-highlight" style={{transform: `translateX(${index * 100}%)`}}/>
       {week.map(({label,current,key,reminders}) => <button key={key}
         aria-current={today === key ? 'date' : undefined} aria-pressed={selected === key}
         aria-label={format(current,{dateStyle:'full'}) + ', lembretes: ' + reminders.length}
@@ -82,6 +99,7 @@ export default function Geral({items, now, day, choose, busy, toggleDone, capa})
         <b>{current.getDate()}</b><span>{label}</span>
         <span className={reminders.length ? 'dot marked' : 'dot'} aria-hidden="true"/>
       </button>)}
+    </div>
     </div>
     <DayList today={selected === today} list={week[index].reminders} busy={busy} toggleDone={toggleDone}/>
     </div>

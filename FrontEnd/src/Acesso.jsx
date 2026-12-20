@@ -35,11 +35,22 @@ export default function Acesso() {
   const [novo, setNovo] = useState(previous?.novo ?? false)
   const [busy, setBusy] = useState(true)
   const [checking, setChecking] = useState(true)
+  // A foto não cabe na carga Web Push. Guarde só a da conta atual no aparelho.
+  useEffect(() => {
+    if (checking || !('caches' in window)) return
+    let cancelled = false
+    caches.open('oblivion-avatar').then(cache => {
+      if (cancelled) return
+      if (!user?.foto) return cache.delete('/notification-avatar')
+      return cache.put('/notification-avatar', new Response(JSON.stringify({id:user.id,foto:user.foto})))
+    }).catch(() => {})
+    return () => { cancelled = true }
+  }, [checking,user?.id,user?.foto])
   const [error, setError] = useState('')
 
   useEffect(() => {
     function sync(event) {
-      if (event.key === 'oblivion.records') {
+      if (event.key === 'oblivion.records' || event.data === 'oblivion.records') {
         api('sessao').then(next => {
           if (active) setUser(old => old && next?.id === old.id && next.versao > old.versao ? next : old)
         }).catch(() => {})
@@ -47,10 +58,15 @@ export default function Acesso() {
       if (event.key === 'oblivion.sessionChange') location.reload()
     }
     window.addEventListener('storage', sync)
+    navigator.serviceWorker?.addEventListener('message', sync)
     let active = true
     api('sessao').then(value => { if (active) setUser(value) })
       .catch(e => setError(e.message)).finally(() => { setBusy(false); setChecking(false) })
-    return () => { active = false; window.removeEventListener('storage', sync) }
+    return () => {
+      active = false
+      window.removeEventListener('storage', sync)
+      navigator.serviceWorker?.removeEventListener('message', sync)
+    }
   }, [])
 
   async function change(path, data) {

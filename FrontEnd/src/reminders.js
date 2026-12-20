@@ -27,7 +27,7 @@ async function loadReminders(userId) {
   for (const item of user.notas) {
     if (item.due && !item.done) rows.set(item.id, item)
   }
-  return {nome:user.nome, rows}
+  return {nome:user.nome, foto:user.foto, rows}
 }
 
 export function checkReminders(userId, pending, cancelled) {
@@ -58,10 +58,13 @@ async function sendReminder(userId, item, now, slot, flag, cancelled, getSession
     const remaining = Math.ceil((date.getTime() - now) / 60000)
     const prefix = remaining > 0 ? 'Em ' + duration(remaining) + ': ' : slot !== current.due ? 'Ainda pendente: ' : today ? 'Hoje você tem ' : 'Lembrete: '
     const body = prefix + current.title + (today ? '' : ' em ' + date.toLocaleDateString('pt-BR')) + ' às ' + time + '.'
-    const options = {body, tag:userId + '-' + item.id, renotify:true, icon:'/eagle-192.png'}
+    const options = {
+      body, tag:userId + '-' + item.id, renotify:true, icon:account.foto || '/eagle-192.png',
+      vibrate:[180,90,180], data:{id:userId,item:current.id,due:current.due}
+    }
     const reg = await navigator.serviceWorker?.getRegistration()
     if (cancelled() || localStorage.getItem(flag) === slot) return
-    if (reg?.active) await reg.showNotification(greeting, options)
+    if (reg?.active) await reg.showNotification(greeting, {...options,actions:[{action:'concluir',title:'Concluir'}]})
     else new Notification(greeting, options)
     localStorage.setItem(flag, slot)
   }

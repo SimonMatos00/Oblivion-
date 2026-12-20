@@ -11,7 +11,7 @@ function resposta(array $dados, int $status = 200): never
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 $metodo = $_SERVER['REQUEST_METHOD'];
-$rotas = ['/api/push'=>'POST','/api/push-chave'=>'GET','/api/capa'=>'GET','/api/excluir'=>'POST','/api/health'=>'GET', '/api/sessao'=>'GET', '/api/login'=>'POST',
+$rotas = ['/api/concluir'=>'POST','/api/push'=>'POST','/api/push-chave'=>'GET','/api/capa'=>'GET','/api/excluir'=>'POST','/api/health'=>'GET', '/api/sessao'=>'GET', '/api/login'=>'POST',
           '/api/cadastro'=>'POST', '/api/sair'=>'POST', '/api/notas'=>'PUT', '/api/conta'=>'PUT'];
 if (!isset($rotas[$path])) resposta(['error'=>'Rota inexistente'], 404);
 if ($rotas[$path] !== $metodo) resposta(['error'=>'Método inválido'], 405);
@@ -138,10 +138,13 @@ try {
             $_SESSION['id'] = $id;
         }
     }
-    if ($path === '/api/notas') {
+    if ($path === '/api/notas' || $path === '/api/concluir') {
         $etapa = 'salvar_notas';
-        $notify = $cadastro->salvar($id, $dados, is_file(Push::READY));
+        $notify = $path === '/api/concluir'
+            ? $cadastro->concluir($id, $dados, is_file(Push::READY))
+            : $cadastro->salvar($id, $dados, is_file(Push::READY));
         if ($notify && !@touch(Push::DIRTY)) error_log('Oblivion: falha ao sinalizar a fila de avisos');
+        if ($path === '/api/concluir') resposta(['ok'=>true]);
     }
     $etapa = 'recarregar';
     resposta(['user'=>$cadastro->carregar($id)]);

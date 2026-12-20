@@ -252,6 +252,25 @@ final class Cadastro
         return $user;
     }
 
+    public function concluir(int $id, array $dados, bool $reagendar): bool
+    {
+        if (!is_string($dados['item'] ?? null) || !is_string($dados['due'] ?? null) || $dados['due'] === '') {
+            resposta(['error'=>'Lembrete inválido.'],422);
+        }
+        $stmt = $this->db->prepare('SELECT notas, versao FROM usuarios WHERE id=?');
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) resposta(['error'=>'Entre novamente.'],401);
+        $notas = json_decode($row['notas'],true,512,JSON_THROW_ON_ERROR);
+        foreach ($notas as $index=>$item) {
+            if ($item['id'] !== $dados['item'] || $item['due'] !== $dados['due']) continue;
+            if (!empty($item['done'])) return false;
+            $notas[$index]['done'] = true;
+            return $this->salvar($id,['notas'=>$notas,'versao'=>$row['versao']],$reagendar);
+        }
+        resposta(['error'=>'O lembrete foi alterado ou excluído.'],409);
+    }
+
     public function salvar(int $id, array $dados, bool $reagendar = false): bool
     {
         $notas = $dados['notas'] ?? null;

@@ -100,6 +100,7 @@ final class Push
             $messages[$key] = ['slot'=>$slot,'ttl'=>$now<$due ? $due-$now : ($repeat ? $slot+3600-$now : 3600),
                 'payload'=>['title'=>$prefix . ' · ' . $date->format('d/m H:i'),
                     'body'=>mb_substr($item['title'],0,180),
+                    'data'=>['id'=>(int)$row['usuario'],'item'=>$item['id'],'due'=>$item['due']],
                     'tag'=>$row['usuario'].'-'.mb_substr($item['id'],0,80)]];
         }
         return [$messages,$keep,$next];

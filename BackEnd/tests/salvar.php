@@ -37,9 +37,16 @@ try {
 } catch (DomainException $e) {
     conferir($e->getCode()===409,'conflito');
 }
-$dados['versao']=1;
-$dados['notas'][0]['done']=true;
-conferir($cadastro->salvar(1,$dados,true)===$pg,'conclusão');
+$acao = ['item'=>$item['id'],'due'=>$item['due']];
+try {
+    $cadastro->concluir(1,['due'=>'2030-04-02T15:30']+$acao,true);
+    throw new RuntimeException('aviso desatualizado aceito');
+} catch (DomainException $e) {
+    conferir($e->getCode()===409,'horário alterado');
+}
+conferir($cadastro->concluir(1,$acao,true)===$pg,'conclusão pela notificação');
+conferir(!$cadastro->concluir(1,$acao,true),'conclusão repetida');
+conferir(json_decode($db->query('SELECT notas FROM usuarios WHERE id=1')->fetchColumn(),true)[0]['done']===true,'conclusão persistida');
 $dados=['versao'=>2,'notas'=>[]];
 conferir($cadastro->salvar(1,$dados,true)===$pg,'exclusão');
 if ($pg) {

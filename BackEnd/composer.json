@@ -1,0 +1,12 @@
+{
+  "name": "oblivion/push",
+  "require": {
+    "php": ">=8.2",
+    "minishlink/web-push": "^11.0",
+    "guzzlehttp/guzzle": "^7.9"
+  },
+  "config": {
+    "platform": { "php": "8.4.0" },
+    "allow-plugins": { "php-http/discovery": false }
+  }
+}

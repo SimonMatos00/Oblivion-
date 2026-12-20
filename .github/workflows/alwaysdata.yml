@@ -19,7 +19,7 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -30,10 +30,12 @@ jobs:
         run: |
           set -euo pipefail
           test -s public/.htaccess
-          for file in Cadastro.php routes/api.php public/index.php; do
+          for file in Cadastro.php Push.php conexao.php notificar.php routes/api.php public/index.php; do
             test -s "$file"
             php -l "$file"
           done
+          composer install --no-dev --prefer-dist --no-interaction --no-plugins --no-scripts --no-progress
+          php tests/push.php
 
       - name: Enviar arquivos por SFTP
         working-directory: BackEnd
@@ -50,13 +52,22 @@ jobs:
           unset DEPLOY_KEY
           ssh-keygen -y -P '' -f "$key" > /dev/null
           echo 'ssh-matos.alwaysdata.net ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILFC808n0lKFAA1QsutTFWO+pNyuUo7I1FlCqLn60uO2' > "$hosts"
+          tar -czf - vendor | ssh -T -i "$key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$hosts" -o ConnectTimeout=20 \
+            matos@ssh-matos.alwaysdata.net 'cd /home/matos/oblivion && tar -xzf -'
           sftp -b - -i "$key" -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$hosts" -o ConnectTimeout=20 matos@ssh-matos.alwaysdata.net <<'SFTP'
           cd /home/matos/oblivion
+          put Push.php .Push.next
+          put conexao.php .conexao.next
+          put notificar.php .notificar.next
           put Cadastro.php .Cadastro.next
           put routes/api.php .api.next
           put public/index.php .index.next
           put public/.htaccess .htaccess.next
+          rename .Push.next Push.php
+          rename .conexao.next conexao.php
+          rename .notificar.next notificar.php
           rename .Cadastro.next Cadastro.php
           rename .api.next routes/api.php
           rename .index.next public/index.php

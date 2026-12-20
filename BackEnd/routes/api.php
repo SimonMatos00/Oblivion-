@@ -11,13 +11,15 @@ function resposta(array $dados, int $status = 200): never
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 $metodo = $_SERVER['REQUEST_METHOD'];
-$rotas = ['/api/capa'=>'GET','/api/excluir'=>'POST','/api/health'=>'GET', '/api/sessao'=>'GET', '/api/login'=>'POST',
+$rotas = ['/api/push'=>'POST','/api/push-chave'=>'GET','/api/capa'=>'GET','/api/excluir'=>'POST','/api/health'=>'GET', '/api/sessao'=>'GET', '/api/login'=>'POST',
           '/api/cadastro'=>'POST', '/api/sair'=>'POST', '/api/notas'=>'PUT', '/api/conta'=>'PUT'];
 if (!isset($rotas[$path])) resposta(['error'=>'Rota inexistente'], 404);
 if ($rotas[$path] !== $metodo) resposta(['error'=>'Método inválido'], 405);
 if ($path === '/api/health') resposta(['app'=>'Oblivion','status'=>'ok']);
 
 require_once __DIR__ . '/../Cadastro.php';
+require_once __DIR__ . '/../Push.php';
+if ($path === '/api/push-chave') resposta(['chave'=>Push::chave()]);
 try {
     if ($metodo !== 'GET') {
         if (($_SERVER['HTTP_X_OBLIVION'] ?? '') !== '1') resposta(['error'=>'Requisição inválida'], 403);
@@ -37,20 +39,17 @@ try {
     $token = $_COOKIE['OBLIVION_DEVICE'] ?? '';
     $id = $_SESSION['id'] ?? null;
     if ($path === '/api/sessao' && !$id && !$token) resposta(['user'=>null]);
-    if ($producao) {
-        $url = parse_url(getenv('DATABASE_URL') ?: trim((string) @file_get_contents(__DIR__ . '/../.database-url')));
-        if (!in_array($url['scheme'] ?? '', ['postgres', 'postgresql'], true)
-            || !isset($url['host'], $url['path'], $url['user'], $url['pass'])) {
-            throw new RuntimeException('DATABASE_URL inválida');
-        }
-        $dsn = sprintf('pgsql:host=%s;port=%d;dbname=%s;sslmode=verify-full;sslrootcert=/etc/ssl/certs/ca-certificates.crt',
-            $url['host'], $url['port'] ?? 5432, ltrim($url['path'], '/'));
-        $db = new PDO($dsn, rawurldecode($url['user']), rawurldecode($url['pass']));
-    } else {
-        $db = new PDO('sqlite:' . (getenv('OBLIVION_DB') ?: __DIR__ . '/../oblivion.sqlite'));
-    }
+    require_once __DIR__ . '/../conexao.php';
+    $db = conectar($producao);
     $cadastro = new Cadastro($db);
+    $pushId = (string)($_COOKIE['OBLIVION_PUSH'] ?? '');
+    $pushCookie = static function(string $value = '') use ($producao): void {
+        setcookie('OBLIVION_PUSH',$value,['expires'=>$value ? time()+31536000 : 1,'path'=>'/api',
+            'httponly'=>true,'secure'=>$producao || !empty($_SERVER['HTTPS']),'samesite'=>'Strict']);
+    };
     if ($path === '/api/sair') {
+        Push::remover($db,$pushId);
+        $pushCookie();
         if ($token) $cadastro->esquecer($token);
         $cookie();
         session_destroy();
@@ -62,6 +61,9 @@ try {
             resposta(['error'=>'Preencha e-mail e senha.'], 422);
         }
         $id = $cadastro->autenticar($dados['email'], $dados['senha'], $path === '/api/cadastro', $dados['nome'] ?? null);
+        if ($pushId) {
+            $db->prepare('DELETE FROM push_inscricoes WHERE dispositivo=? AND usuario<>?')->execute([$pushId,$id]);
+        }
         session_regenerate_id(true);
         if ($token) $cadastro->esquecer($token);
         $_SESSION = [];
@@ -94,9 +96,29 @@ try {
             resposta(['error'=>'Sua senha mudou. Entre novamente.'], 401);
         }
     }
+    if ($path === '/api/push') {
+        try {
+            if (($dados['ativo'] ?? null) === false) {
+                Push::remover($db,$pushId);
+                if (is_string($dados['endpoint'] ?? null)) {
+                    $db->prepare('DELETE FROM push_inscricoes WHERE dispositivo=? AND usuario=?')
+                        ->execute([hash('sha256',$dados['endpoint']),$id]);
+                }
+                $pushCookie();
+            } else {
+                $novo = Push::registrar($db,$id,$dados);
+                if ($novo !== $pushId) Push::remover($db,$pushId);
+                $pushCookie($novo);
+            }
+        } catch (InvalidArgumentException $e) {
+            resposta(['error'=>$e->getMessage()],422);
+        }
+        resposta(['ok'=>true]);
+    }
     if ($path === '/api/capa') $cadastro->capa($id,$_GET['tipo'] ?? null);
     if ($path === '/api/excluir') {
         $cadastro->excluir($id,$dados['senha'] ?? null);
+        $pushCookie();
         $cookie();
         session_destroy();
         setcookie('OBLIVION','',time()-3600,'/api');
@@ -106,13 +128,22 @@ try {
         $antes = $_SESSION['revisao'];
         $cadastro->configurar($id, $dados);
         if ($_SESSION['revisao'] !== $antes) {
+            if (is_file(Push::READY)) $db->prepare('DELETE FROM push_inscricoes WHERE usuario=?')->execute([$id]);
+            $pushCookie();
             $cookie();
             $_SESSION['id'] = $id;
         }
     }
-    if ($path === '/api/notas') $cadastro->salvar($id, $dados);
+    if ($path === '/api/notas') {
+        $db->beginTransaction();
+        $cadastro->salvar($id, $dados);
+        $notify = Push::reagendar($db,$id);
+        $db->commit();
+        if ($notify) touch(Push::DIRTY);
+    }
     resposta(['user'=>$cadastro->carregar($id)]);
 } catch (Throwable $erro) {
+    if (isset($db) && $db->inTransaction()) $db->rollBack();
     error_log($erro->getMessage());
     resposta(['error'=>'Não foi possível acessar a conta.'], 500);
 }

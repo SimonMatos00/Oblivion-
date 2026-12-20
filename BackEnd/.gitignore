@@ -1,2 +1,5 @@
 *.sqlite*
 .database-url
+vendor/
+*vapid*.json
+.push-*

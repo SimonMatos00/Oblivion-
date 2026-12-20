@@ -1,4 +1,4 @@
-const version = 'oblivion-62'
+const version = 'oblivion-63'
 const covers = new Set([
   '/lembretes-estrada.jpg', '/lembretes-panorama.webp',
   '/notas-costa.jpg', '/notas-panorama.webp',
@@ -40,9 +40,23 @@ self.addEventListener('fetch', event => {
     return response
   })())
 })
+self.addEventListener('push', event => {
+  const notice = event.data?.json()
+  if (!notice?.body) return
+  event.waitUntil(self.registration.showNotification(notice.title || 'Oblivion', {
+    body:notice.body, tag:notice.tag, renotify:true, icon:'/eagle-192.png'
+  }))
+})
 self.addEventListener('notificationclick', event => {
   event.notification.close()
-  event.waitUntil(self.clients.openWindow('/'))
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({type:'window',includeUncontrolled:true})
+    const app = windows.find(client => new URL(client.url).pathname === '/')
+    if (app) {
+      await app.focus()
+      app.postMessage('oblivion:lembretes')
+    } else await self.clients.openWindow('/#lembretes')
+  })())
 })
 
 

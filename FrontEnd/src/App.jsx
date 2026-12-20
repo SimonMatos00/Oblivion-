@@ -1,5 +1,6 @@
 import Geral from './Geral'
 import Calendario from './Calendario'
+import { changePush } from './push'
 import { checkReminders, duration } from './reminders'
 import Configuracoes from './Configuracoes'
 import { previous, remember } from './navigation'
@@ -29,11 +30,13 @@ export default function App({user, persist, logout, busy, error, configure, clea
   const items = user.notas
   const [view] = useState(() => previous?.id === user.id ? previous : {})
   const [hash, setHash] = useState(location.hash)
+  const [query, search] = useState(hash === '#lembretes' ? '' : view.query ?? '')
+  const [searchOpen, setSearchOpen] = useState(hash !== '#lembretes' && (view.searchOpen ?? Boolean(view.query)))
   const library = hash === '#anotacoes'
   const note = useMemo(() => hash.startsWith('#nota/')
     ? items.find(item => !item.due && hash === '#nota/' + encodeURIComponent(item.id))
     : null, [items, hash])
-  const [filter, select] = useState(note || library ? 'Notas' : tabs.includes(view.filter) ? view.filter : view.draft?.due ? 'Lembretes' : 'Notas')
+  const [filter, select] = useState(hash === '#lembretes' ? 'Lembretes' : note || library ? 'Notas' : tabs.includes(view.filter) ? view.filter : view.draft?.due ? 'Lembretes' : 'Notas')
   function openLibrary(withSearch = false, replace = false) {
     if (replace) history.replaceState(null, '', '#anotacoes')
     else {
@@ -53,6 +56,19 @@ export default function App({user, persist, logout, busy, error, configure, clea
     history.replaceState(null, '', location.pathname + location.search)
     setHash('')
   }
+  useEffect(() => {
+    function openReminders(event) {
+      if (event.data !== 'oblivion:lembretes') return
+      closeNote()
+      select('Lembretes')
+      search('')
+      setSearchOpen(false)
+      window.scrollTo(0,0)
+    }
+    if (location.hash === '#lembretes') history.replaceState(null,'',location.pathname + location.search)
+    navigator.serviceWorker?.addEventListener('message',openReminders)
+    return () => navigator.serviceWorker?.removeEventListener('message',openReminders)
+  }, [])
   useEffect(() => {
     function navigate() {
       setHash(location.hash)
@@ -105,8 +121,6 @@ export default function App({user, persist, logout, busy, error, configure, clea
 
   const [drafts, setDrafts] = useState(() => view.drafts ?? {[view.draft?.due ? 'Lembretes' : 'Notas']:view.draft})
   const [day, choose] = useState(view.day ?? null)
-  const [query, search] = useState(view.query ?? '')
-  const [searchOpen, setSearchOpen] = useState(view.searchOpen ?? Boolean(view.query))
   const canSearch = !note && ['Notas','Lembretes'].includes(filter)
   useLayoutEffect(() => {
     if (!canSearch || (filter === 'Notas' && !library)) return
@@ -180,16 +194,33 @@ export default function App({user, persist, logout, busy, error, configure, clea
 
   const [status, update] = useState(permission)
   const noticeKey = 'oblivion.notifications.' + user.id
-  const [enabled, setEnabled] = useState(() => localStorage.getItem(noticeKey) !== 'off')
+  const [noticeMode, setNoticeMode] = useState(() => localStorage.getItem(noticeKey) || 'on')
   const [panelOpen, setPanelOpen] = useState(false)
   const [waiting, setWaiting] = useState(false)
   const [noticeError, setNoticeError] = useState('')
   const panel = useRef(null)
-  const active = enabled && status === 'granted'
+  const active = noticeMode !== 'off' && status === 'granted'
+  const background = noticeMode === 'push'
+  const registered = useRef(false)
+
+  useEffect(() => {
+    if (!background || status !== 'granted' || registered.current) return
+    let stopped = false
+    changePush(user.id,true,true).catch(() => false).then(ok => {
+      if (!stopped) {
+        registered.current = ok
+        if (!ok) setNoticeMode('on')
+      }
+    })
+    return () => { stopped = true }
+  }, [background,status,user.id])
 
   useEffect(() => {
     function sync(event) {
-      if (event.key === noticeKey) setEnabled(event.newValue !== 'off')
+      if (event.key === noticeKey) {
+        registered.current = event.newValue === 'push'
+        setNoticeMode(event.newValue || 'on')
+      }
     }
     window.addEventListener('storage', sync)
     return () => window.removeEventListener('storage', sync)
@@ -227,10 +258,17 @@ export default function App({user, persist, logout, busy, error, configure, clea
         if (current === 'default') setNoticeError('Permissão não concedida. Os avisos continuam desligados.')
         return
       }
-      localStorage.setItem(noticeKey, on ? 'on' : 'off')
-      setEnabled(on)
+      const push = await changePush(user.id,on)
+      registered.current = push
+      const mode = !on ? 'off' : push ? 'push' : 'on'
+      localStorage.setItem(noticeKey, mode)
+      setNoticeMode(mode)
     } catch {
-      setNoticeError('Não foi possível alterar os avisos neste navegador.')
+      if (on && permission() === 'granted') {
+        localStorage.setItem(noticeKey, 'on')
+        setNoticeMode('on')
+        setNoticeError('O envio em segundo plano falhou. Avisos disponíveis com o app aberto.')
+      } else setNoticeError('Não foi possível alterar os avisos neste navegador.')
     } finally {
       setWaiting(false)
     }
@@ -306,7 +344,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
   }, [filter, reminders])
 
   useEffect(() => {
-    if (!active) return
+    if (!active || background) return
     const pending = items.filter(item => item.due && !item.done)
     if (!pending.length) return
     let cancelled = false
@@ -317,7 +355,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
       cancelled = true
       clearInterval(timer)
     }
-  }, [items, active, user.id])
+  }, [items, active, background, user.id])
 
   async function toggleDone(item) {
     const done = !item.done
@@ -423,12 +461,14 @@ export default function App({user, persist, logout, busy, error, configure, clea
           <div id="notice-panel" role="group" aria-label="Notificações" inert={!panelOpen} data-open={panelOpen}>
             <b>Receber notificações?</b>
             <div className="switch">
-              <button disabled={waiting} aria-pressed={active} onClick={() => changeNotices(true)}>Ligado</button>
+              <button disabled={waiting || (active && background)} aria-pressed={active} onClick={() => changeNotices(true)}>Ligado</button>
               <button disabled={waiting} aria-pressed={!active} onClick={() => changeNotices(false)}>Desligado</button>
             </div>
             <small role="status">{noticeError || (status === 'denied'
               ? 'Para ligar, permita notificações nas configurações deste site no navegador.'
-              : status === 'indisponível' ? 'Este navegador não oferece notificações.' : '')}</small>
+              : status === 'indisponível' ? 'Este navegador não oferece notificações.'
+              : active && background ? 'Avisos ativos mesmo com o app fechado.'
+              : active ? 'Avisos com o app aberto. Toque em Ligado para ativar o envio em segundo plano.' : '')}</small>
           </div>
         </div> 
       </div>

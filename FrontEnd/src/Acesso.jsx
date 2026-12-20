@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { previous, remember } from './navigation'
 import App from './App'
+import { unsubscribeBrowser } from './push'
 
 async function api(path, data) {
   const response = await fetch('/api/' + path, {
@@ -57,6 +58,14 @@ export default function Acesso() {
     setError('')
     try {
       const account = await api(path, data)
+      if (path === 'sair' || path === 'excluir' || (path === 'conta' && data.nova)) {
+        if (user) {
+          const key = 'oblivion.notifications.' + user.id
+          localStorage.setItem(key, 'off')
+          window.dispatchEvent(new StorageEvent('storage',{key,newValue:'off'}))
+        }
+        await unsubscribeBrowser().catch(() => {})
+      }
       setUser(account || null)
       if (path === 'excluir') {
         localStorage.removeItem('oblivion.notifications.' + data.id)

@@ -1,8 +1,9 @@
 import Geral from './Geral'
-import { sendReminder, duration } from './reminders'
+import Calendario from './Calendario'
+import { checkReminders, duration } from './reminders'
 import Configuracoes from './Configuracoes'
 import { previous, remember } from './navigation'
-import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from 'react'
 
 
 const tabs = ['Configurações', 'Geral', 'Notas', 'Lembretes']
@@ -29,7 +30,9 @@ export default function App({user, persist, logout, busy, error, configure, clea
   const [view] = useState(() => previous?.id === user.id ? previous : {})
   const [hash, setHash] = useState(location.hash)
   const library = hash === '#anotacoes'
-  const note = items.find(item => !item.due && hash === '#nota/' + encodeURIComponent(item.id))
+  const note = useMemo(() => hash.startsWith('#nota/')
+    ? items.find(item => !item.due && hash === '#nota/' + encodeURIComponent(item.id))
+    : null, [items, hash])
   const [filter, select] = useState(note || library ? 'Notas' : tabs.includes(view.filter) ? view.filter : view.draft?.due ? 'Lembretes' : 'Notas')
   function openLibrary(withSearch = false, replace = false) {
     if (replace) history.replaceState(null, '', '#anotacoes')
@@ -72,6 +75,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
   const deleteDialog = useRef(null)
   const [pendingDelete, setPendingDelete] = useState(null)
   const direction = useRef(0)
+  const swipe = useRef(null)
 
   useLayoutEffect(() => {
     const mobile = window.matchMedia('(max-width: 1023px)').matches
@@ -93,6 +97,7 @@ export default function App({user, persist, logout, busy, error, configure, clea
     direction.current = Math.sign(tabs.indexOf(next) - tabs.indexOf(filter))
     if (note || library) closeNote()
     select(next)
+    if (next === 'Geral') choose(null)
     hideSearch()
     clearError()
     window.scrollTo(0,0)
@@ -151,6 +156,12 @@ export default function App({user, persist, logout, busy, error, configure, clea
   const capa = user.capas?.[reminders ? 'lembretes' : 'notas_capa']
   const original = drafts[filter] ?? blank
   const draft = original.notes ? {...original, body:content(original), notes:''} : original
+  const dateTrigger = useRef(null)
+  const eventDate = draft.datePart ?? draft.due?.slice(0,10) ?? ''
+  const eventTime = draft.timePart ?? draft.due?.slice(11,16) ?? ''
+  function schedule(datePart, timePart) {
+    setDraft({...draft, datePart, timePart, due: datePart && timePart ? datePart + 'T' + timePart : ''})
+  }
   const customLead = draft.customLead || (draft.lead > 0 && !intervals.includes(draft.lead))
   function setDraft(value) {
     setDrafts(old => ({...old, [filter]:value}))
@@ -265,22 +276,48 @@ export default function App({user, persist, logout, busy, error, configure, clea
   }
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      tick(Date.now())
-      update(permission())
-    }, 5000)
-    return () => clearInterval(timer)
+    const refresh = () => update(permission())
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [])
+
+  useLayoutEffect(() => {
+    if (!reminders && filter !== 'Geral') return
+    let timer
+    function refreshTime() {
+      clearTimeout(timer)
+      const time = Date.now()
+      tick(time)
+      const next = new Date(time)
+      if (reminders) next.setSeconds(60, 0)
+      else next.setHours(24, 0, 0, 0)
+      timer = setTimeout(refreshTime, next.getTime() - time)
+    }
+    refreshTime()
+    window.addEventListener('focus', refreshTime)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('focus', refreshTime)
+    }
+  }, [filter, reminders])
 
   useEffect(() => {
     if (!active) return
+    const pending = items.filter(item => item.due && !item.done)
+    if (!pending.length) return
     let cancelled = false
-    for (const item of items) {
-      sendReminder(user, item, now, () => cancelled)
-        .catch(() => console.warn('Falha ao enviar aviso'))
+    const check = () => checkReminders(user.id, pending, () => cancelled)
+    check()
+    const timer = setInterval(check, 5000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
     }
-    return () => { cancelled = true }
-  }, [items, now, active, user])
+  }, [items, active, user.id])
 
   async function toggleDone(item) {
     const done = !item.done
@@ -296,7 +333,13 @@ export default function App({user, persist, logout, busy, error, configure, clea
   async function submit(event) {
     event.preventDefault()
     if (!draft.title.trim()) return
+    if (reminders && !eventDate) {
+      dateTrigger.current.click()
+      return
+    }
     const record = {...draft}
+    delete record.datePart
+    delete record.timePart
     delete record.customLead
     delete record.notes
     await save([{ ...record, done: items.find(row => row.id === draft.id)?.done ?? false, id: draft.id || crypto.randomUUID() }, ...items.filter(i => i.id !== draft.id)])
@@ -307,9 +350,12 @@ export default function App({user, persist, logout, busy, error, configure, clea
     return { value: draft[name] ?? '', onChange: e => setDraft({...draft, [name]: e.target.value}) }
   }
 
-  const results = !canSearch || (!library && !reminders) ? [] : items.filter(i =>
-    Boolean(i.due) === reminders &&
-    [i.title, i.body, i.notes].join(' ').toLowerCase().includes(query.toLowerCase()))
+  const results = useMemo(() => {
+    if (!canSearch || (!library && !reminders)) return []
+    const term = query.toLowerCase()
+    return items.filter(i => Boolean(i.due) === reminders &&
+      (!term || [i.title, i.body, i.notes].join(' ').toLowerCase().includes(term)))
+  }, [items, canSearch, library, reminders, query])
 
   const name = user.nome?.trim() || 'usuário'
   const noticeLabel = active ? 'Notificações ligadas' : 'Notificações desligadas'
@@ -320,7 +366,40 @@ export default function App({user, persist, logout, busy, error, configure, clea
       : status === 'default' ? <path d="M19 2v6m-3-3h6"/> : <path d="M3 3l18 18"/>}
   </svg>
 
-  return <main>
+  function startSwipe(event) {
+    swipe.current = null
+    if (event.touches.length !== 1 || !window.matchMedia('(max-width: 1023px)').matches ||
+        panelOpen || pendingDelete || !window.getSelection()?.isCollapsed ||
+        event.target.closest('input, textarea, select, label, [contenteditable], dialog, nav, #notice-panel')) return
+    const {clientX, clientY} = event.touches[0]
+    // Preserve os gestos de navegação do sistema nas bordas.
+    if (clientX < 20 || clientX > window.innerWidth - 20) return
+    swipe.current = {x:clientX, y:clientY, filter}
+  }
+
+  function trackSwipe(event) {
+    const start = swipe.current
+    if (!start) return
+    const touch = event.touches[0]
+    if (event.touches.length !== 1 ||
+        Math.abs(touch.clientY - start.y) > Math.max(12, Math.abs(touch.clientX - start.x))) {
+      swipe.current = null
+    }
+  }
+
+  function endSwipe(event) {
+    const start = swipe.current
+    swipe.current = null
+    if (!start || start.filter !== filter || event.touches.length || !window.getSelection()?.isCollapsed) return
+    const {clientX, clientY} = event.changedTouches[0]
+    const dx = clientX - start.x
+    if (Math.abs(dx) < Math.max(50, window.innerWidth * .14) || Math.abs(dx) < 1.6 * Math.abs(clientY - start.y)) return
+    const next = tabs[tabs.indexOf(filter) + (dx < 0 ? 1 : -1)]
+    if (next) switchCategory(next)
+  }
+
+  return <main className="category-screen" onTouchStart={startSwipe} onTouchMove={trackSwipe}
+    onTouchEnd={endSwipe} onTouchCancel={() => { swipe.current = null }}>
     <header className="profile-bar">
       <div className="profile-name">
         <span className="avatar" aria-hidden="true">{user.foto ? <img src={user.foto} alt=""/> : Array.from(name)[0].toLocaleUpperCase('pt-BR')}</span>
@@ -411,8 +490,9 @@ export default function App({user, persist, logout, busy, error, configure, clea
         <input placeholder="Título" aria-label="Título" required pattern=".*\S.*" {...field('title')}/>
         <textarea rows={6} placeholder="Texto" aria-label="Texto" {...field('body')}/>
         {reminders && <div className="schedule">
-          <label>Data e hora do evento
-            <input required type="datetime-local" {...field('due')}/>
+          <Calendario trigger={dateTrigger} valor={eventDate} items={items} escolher={date => schedule(date, eventTime)}/>
+          <label>Horário
+            <input required type="time" value={eventTime} onChange={event => schedule(eventDate,event.target.value)}/>
           </label>
           <label>Avisar antes
             <select value={customLead ? 'custom' : draft.lead || 0}

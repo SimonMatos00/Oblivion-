@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import Instalar from './Instalar'
 
 function FotoPerfil({user, configure, busy, clearError}) {
   const input = useRef(null)
@@ -116,7 +117,7 @@ function Capa({campo, titulo, padrao, atual, configure, busy, clearError}) {
   }
   return <div className="cover-choice" role="group" aria-label={titulo}>
     <div className="cover-preview">
-      <img src={preview || atual || padrao} alt=""/>
+      <img src={preview || atual || padrao} loading="lazy" decoding="async" alt=""/>
       <b>{titulo}</b>
     </div>
     <input hidden ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={escolher}/>
@@ -183,6 +184,7 @@ export default function Configuracoes({user, configure, busy, logout, clearError
       <small>{espaco(user.usado)} usados de {espaco(user.limite)} em notas, lembretes, foto e capas.</small>
       {storageWarning}
     </> : <small>Uso indisponível no momento.</small>}
+    <Instalar/>
     <h2>Conta</h2>
     <p>{user.email}</p>
     <form onSubmit={event => {

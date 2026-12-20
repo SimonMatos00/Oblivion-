@@ -88,10 +88,10 @@ export default function Acesso() {
     change(novo ? 'cadastro' : 'login', {email, senha, nome, lembrar: lembrar === 'on'})
   }
 
-  if (user && welcome) return <main className="welcome" data-theme={user.tema}>
+  if (checking || (user && welcome)) return <main className="welcome" data-theme={user?.tema}>
     <div role="status">
-      {welcome === 'loading' ?
-      <div className="welcome-loader" role="img" aria-label="Carregando">
+      {checking || welcome === 'loading' ?
+      <div className={checking ? 'welcome-loader checking' : 'welcome-loader'} role="img" aria-label="Carregando">
         {Array.from({length:12}, (_, i) => <i key={i} style={{transform:'rotate(' + (i*30) + 'deg) translateY(-11px)', opacity:(i+1)/12}}/>)}
       </div> :
       <h1>Bem-vindo, {user.nome?.trim() || 'usuário'}!</h1>}
@@ -102,7 +102,6 @@ export default function Acesso() {
     excluir={senha => change('excluir', {senha, id:user.id})}
     logout={() => change('sair', {})}
     persist={notas => change('notas', {notas, id:user.id, versao:user.versao})}/>
-  if (checking) return <main className="access" role="status">Verificando sessão…</main>
   return <main className="access">
     <div className="identity"><img src="/eagle-512.png" alt=""/><span>OBLIVION</span></div>
     <section>

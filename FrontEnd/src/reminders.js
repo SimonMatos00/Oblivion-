@@ -18,20 +18,38 @@ export function occurrence(item, now) {
   return slot ? item.due + '#' + slot : item.due
 }
 
-export async function sendReminder(user, item, now, cancelled) {
-  const slot = occurrence(item, now)
-  if (!slot) return
-  const flag = 'oblivion.notice.' + user.id + '.' + item.id
-  if (localStorage.getItem(flag) === slot) return
+async function loadReminders(userId) {
+  const response = await fetch('/api/sessao', {cache:'no-store', signal:AbortSignal.timeout(8000)})
+  if (!response.ok) return
+  const {user} = await response.json()
+  if (user?.id !== userId) return
+  const rows = new Map()
+  for (const item of user.notas) {
+    if (item.due && !item.done) rows.set(item.id, item)
+  }
+  return {nome:user.nome, rows}
+}
 
+export function checkReminders(userId, pending, cancelled) {
+  const now = Date.now()
+  // Uma única consulta por rodada, apenas se algum aviso precisar ser enviado.
+  let session
+  for (const item of pending) {
+    const slot = occurrence(item, now)
+    if (!slot) continue
+    const flag = 'oblivion.notice.' + userId + '.' + item.id
+    if (localStorage.getItem(flag) === slot) continue
+    sendReminder(userId, item, now, slot, flag, cancelled, () => session ??= loadReminders(userId))
+      .catch(() => console.warn('Falha ao enviar aviso'))
+  }
+}
+
+async function sendReminder(userId, item, now, slot, flag, cancelled, getSession) {
   async function deliver() {
     if (cancelled() || localStorage.getItem(flag) === slot) return
     // Confirm that another tab or device hasn't completed the reminder.
-    const response = await fetch('/api/sessao', {cache:'no-store', signal:AbortSignal.timeout(8000)})
-    if (!response.ok) return
-    const {user: account} = await response.json()
-    if (account?.id !== user.id) return
-    const current = account.notas.find(row => row.id === item.id)
+    const account = await getSession()
+    const current = account?.rows.get(item.id)
     if (!current || occurrence(current, Date.now()) !== slot) return
     const date = new Date(current.due)
     const time = date.toLocaleTimeString('pt-BR', {hour:'2-digit', minute:'2-digit'})
@@ -40,7 +58,7 @@ export async function sendReminder(user, item, now, cancelled) {
     const remaining = Math.ceil((date.getTime() - now) / 60000)
     const prefix = remaining > 0 ? 'Em ' + duration(remaining) + ': ' : slot !== current.due ? 'Ainda pendente: ' : today ? 'Hoje você tem ' : 'Lembrete: '
     const body = prefix + current.title + (today ? '' : ' em ' + date.toLocaleDateString('pt-BR')) + ' às ' + time + '.'
-    const options = {body, tag:user.id + '-' + item.id, renotify:true, icon:'/eagle-192.png'}
+    const options = {body, tag:userId + '-' + item.id, renotify:true, icon:'/eagle-192.png'}
     const reg = await navigator.serviceWorker?.getRegistration()
     if (cancelled() || localStorage.getItem(flag) === slot) return
     if (reg?.active) await reg.showNotification(greeting, options)

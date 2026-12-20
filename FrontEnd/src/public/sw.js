@@ -1,10 +1,15 @@
-const version = 'oblivion-61'
+const version = 'oblivion-62'
+const covers = new Set([
+  '/lembretes-estrada.jpg', '/lembretes-panorama.webp',
+  '/notas-costa.jpg', '/notas-panorama.webp',
+  '/agenda-lago.jpg', '/agenda-panorama.webp'
+])
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(version)
   const page = await fetch('/')
   const html = await page.clone().text()
   const assets = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map(m => m[1])
-  await cache.addAll([...assets, '/eagle-512.png', '/lembretes-estrada.jpg', '/lembretes-panorama.webp', '/notas-costa.jpg', '/notas-panorama.webp', '/agenda-lago.jpg', '/agenda-panorama.webp', '/flight.mp4', '/word.png', '/eagle.png'])
+  await cache.addAll([...assets, '/eagle-512.png', '/flight.mp4', '/word.png', '/eagle.png'])
   await cache.put('/', page)
   await self.skipWaiting()
 })()))
@@ -25,7 +30,14 @@ self.addEventListener('fetch', event => {
       try { return await fetch(request, {signal: AbortSignal.timeout(4000)}) }
       catch { return await cache.match('/') || Response.error() }
     }
-    return await cache.match(request) || fetch(request)
+    const hit = await cache.match(request)
+    if (hit) return hit
+    const response = await fetch(request)
+    if (covers.has(url.pathname) && !url.search && response.status === 200 &&
+        response.headers.get('content-type')?.startsWith('image/')) {
+      event.waitUntil(cache.put(request, response.clone()).catch(() => {}))
+    }
+    return response
   })())
 })
 self.addEventListener('notificationclick', event => {

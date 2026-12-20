@@ -63,14 +63,6 @@ final class Push
         return $device;
     }
 
-    public static function reagendar(PDO $db,int $id): bool
-    {
-        if (!is_file(self::READY)) return false;
-        $stmt = $db->prepare('UPDATE push_inscricoes SET proximo=0,versao=versao+1 WHERE usuario=?');
-        $stmt->execute([$id]);
-        return $stmt->rowCount() > 0;
-    }
-
     // Retorna o aviso atual e o instante da próxima verificação, no fuso do dispositivo.
     public static function planejar(array $items, array $row, int $now): array
     {

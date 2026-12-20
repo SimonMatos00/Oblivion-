@@ -89,7 +89,7 @@ final class Cadastro
         return implode('+', $partes);
     }
 
-    private function gravar(int $id, string $campo, ?string $valor, ?int $versao = null): void
+    private function gravar(int $id, string $campo, ?string $valor, ?int $versao = null, bool $reagendar = false): bool
     {
         $extra = $campo === 'notas' ? ',versao=versao+1' :
             ($campo === 'foto' ? '' : ',capas_versao=capas_versao+1');
@@ -100,9 +100,22 @@ final class Cadastro
             $sql .= ' AND versao=?';
             $args[] = $versao;
         }
-        $stmt = $this->db->prepare($sql);
-        $stmt->execute($args);
-        if ($stmt->rowCount()) return;
+        if ($reagendar && $this->db->getAttribute(PDO::ATTR_DRIVER_NAME) === 'pgsql') {
+            // A fila só muda se a gravação passar pelos controles de cota e versão.
+            $stmt = $this->db->prepare("WITH gravado AS ($sql RETURNING id),
+                fila AS (
+                    UPDATE push_inscricoes SET proximo=0, versao=versao+1
+                    WHERE usuario IN (SELECT id FROM gravado) RETURNING 1
+                )
+                SELECT (SELECT count(*) FROM fila) FROM gravado");
+            $stmt->execute($args);
+            $total = $stmt->fetchColumn();
+            if ($total !== false) return (int)$total > 0;
+        } else {
+            $stmt = $this->db->prepare($sql);
+            $stmt->execute($args);
+            if ($stmt->rowCount()) return false;
+        }
         if ($versao !== null) {
             $check = $this->db->prepare('SELECT versao FROM usuarios WHERE id=?');
             $check->execute([$id]);
@@ -239,7 +252,7 @@ final class Cadastro
         return $user;
     }
 
-    public function salvar(int $id, array $dados): void
+    public function salvar(int $id, array $dados, bool $reagendar = false): bool
     {
         $notas = $dados['notas'] ?? null;
         if (!is_array($notas) || !array_is_list($notas)) resposta(['error' => 'Lista inválida.'], 422);
@@ -258,6 +271,7 @@ final class Cadastro
                 if (!is_string($nota[$campo] ?? null)) resposta(['error' => 'Nota inválida.'], 422);
             }
         }
-        $this->gravar($id,'notas',json_encode($notas,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES), (int)($dados['versao'] ?? -1));
+        return $this->gravar($id,'notas',json_encode($notas,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR),
+            (int)($dados['versao'] ?? -1),$reagendar);
     }
 }

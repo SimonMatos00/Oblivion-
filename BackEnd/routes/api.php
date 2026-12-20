@@ -20,6 +20,7 @@ if ($path === '/api/health') resposta(['app'=>'Oblivion','status'=>'ok']);
 require_once __DIR__ . '/../Cadastro.php';
 require_once __DIR__ . '/../Push.php';
 if ($path === '/api/push-chave') resposta(['chave'=>Push::chave()]);
+$etapa = 'sessao';
 try {
     if ($metodo !== 'GET') {
         if (($_SERVER['HTTP_X_OBLIVION'] ?? '') !== '1') resposta(['error'=>'Requisição inválida'], 403);
@@ -40,7 +41,9 @@ try {
     $id = $_SESSION['id'] ?? null;
     if ($path === '/api/sessao' && !$id && !$token) resposta(['user'=>null]);
     require_once __DIR__ . '/../conexao.php';
+    $etapa = 'conexao';
     $db = conectar($producao);
+    $etapa = 'autenticacao';
     $cadastro = new Cadastro($db);
     $pushId = (string)($_COOKIE['OBLIVION_PUSH'] ?? '');
     $pushCookie = static function(string $value = '') use ($producao): void {
@@ -96,6 +99,7 @@ try {
             resposta(['error'=>'Sua senha mudou. Entre novamente.'], 401);
         }
     }
+    $etapa = 'operacao';
     if ($path === '/api/push') {
         try {
             if (($dados['ativo'] ?? null) === false) {
@@ -135,15 +139,21 @@ try {
         }
     }
     if ($path === '/api/notas') {
-        $db->beginTransaction();
-        $cadastro->salvar($id, $dados);
-        $notify = Push::reagendar($db,$id);
-        $db->commit();
-        if ($notify) touch(Push::DIRTY);
+        $etapa = 'salvar_notas';
+        $notify = $cadastro->salvar($id, $dados, is_file(Push::READY));
+        if ($notify && !@touch(Push::DIRTY)) error_log('Oblivion: falha ao sinalizar a fila de avisos');
     }
+    $etapa = 'recarregar';
     resposta(['user'=>$cadastro->carregar($id)]);
 } catch (Throwable $erro) {
-    if (isset($db) && $db->inTransaction()) $db->rollBack();
-    error_log($erro->getMessage());
-    resposta(['error'=>'Não foi possível acessar a conta.'], 500);
+    // Não registrar consultas, credenciais ou conteúdo dos lembretes.
+    error_log(sprintf('Oblivion %s %s etapa=%s erro=%s codigo=%s arquivo=%s:%d',
+        $metodo,$path,$etapa,get_class($erro),$erro->getCode(),basename($erro->getFile()),$erro->getLine()));
+    $mensagem = 'Não foi possível acessar a conta.';
+    if ($path === '/api/notas') {
+        $mensagem = $etapa === 'recarregar'
+            ? 'Dados salvos. Recarregue a página para atualizar a lista.'
+            : 'Não foi possível salvar as notas e os lembretes. Tente novamente.';
+    }
+    resposta(['error'=>$mensagem], 500);
 }
